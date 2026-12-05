@@ -266,7 +266,7 @@ namespace {
         return { std::cos(a) * r, cy - .22f * h, Village::PlazaCenterZ + std::sin(a) * r };
     }
     struct VillageLight { glm::vec4 posRadius, directionCone, colorPower; };
-    constexpr int MaxVillageLights = 48;
+    constexpr int MaxVillageLights = 128;
     std::vector<VillageLight> villageLights(const SceneState& state) {
         std::vector<VillageLight> out;
         if (!state.houseLight) return out;
@@ -285,23 +285,39 @@ namespace {
             add(p + inward * .76f, inward + glm::vec3(0, -.36f, 0), 3.35f, .05f, { 1.f,.67f,.30f }, 2.55f);
         }
         for (int i = 0;i < 14;++i) {
+            if (i == 0) continue;
             float a = i < 6 ? 6.2831853f * (i + .5f) / 6.f : 6.2831853f * (i - 6) / 8.f;float r = i < 6 ? Village::PlazaLampRadius : Village::OuterLampRadius;
             add({ std::sin(a) * r,.96f,Village::PlazaCenterZ + std::cos(a) * r }, { 0,-1,0 }, 3.35f, 0.f, { 1.f,.76f,.40f }, 6.0f);
         }
-        add({ 0,6.55f,Village::PlazaCenterZ }, { 0,-1,0 }, 3.8f, -1.f, { 1.f,.80f,.34f }, 2.2f);
-        for (int i = 0;i < 6;++i) add(treeStarPosition(i), { 0,-1,0 }, 1.55f, -1.f, { 1.f,.74f,.28f }, 1.05f);
+        for(float side : {-1.25f,1.25f}) {
+            const float a=Village::StationYaw,r=8.5f;
+            add({std::sin(a)*r+std::cos(a)*side,.96f,Village::PlazaCenterZ+std::cos(a)*r-std::sin(a)*side},
+                {0,-1,0},3.35f,0.f,{1.f,.76f,.40f},6.f);
+        }
+        add({ 0,state.firstPerson ? 6.55f : 6.55f*1.35f,Village::PlazaCenterZ }, { 0,-1,0 }, 3.8f, -1.f, { 1.f,.80f,.34f }, 2.2f);
         // Each cabin has two windows; keep these after the existing lights.
         for (int i = 0;i < 6;++i) {
             float a = 6.2831853f * i / 6.f;
             glm::vec3 inward(-std::sin(a), 0, -std::cos(a)), right(-std::cos(a), 0, std::sin(a));
-            glm::vec3 center(std::sin(a) * Village::HomeRadius, .70f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius);
-            for (float side : {-.51f, .51f})
-                add(center + inward * .81f + right * side, inward + glm::vec3(0, -.28f, 0), 3.5f, 0.f, { 1.f,.76f,.43f }, 3.23f);
+            glm::vec3 center(std::sin(a) * Village::HomeRadius, 1.33f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius);
+            for (float side : {-.6222f, .6222f})
+                add(center + inward * .91f + right * side, inward + glm::vec3(0, -.28f, 0), 3.5f, 0.f, { 1.f,.76f,.43f }, 3.23f);
+        }
+        const glm::vec3 bulbs[]={{1.f,.74f,.29f},{.95f,.23f,.19f},{.92f,.84f,.56f},{.28f,.65f,.38f}};
+        for(int side=0;side<6;++side){
+            const float a=6.2831853f*side/6.f,b=6.2831853f*(side+1)/6.f;
+            const glm::vec2 start(std::sin(a)*8.05f,Village::PlazaCenterZ+std::cos(a)*8.05f);
+            const glm::vec2 end(std::sin(b)*8.05f,Village::PlazaCenterZ+std::cos(b)*8.05f);
+            // Representative colored lights illuminate each string; all bulbs still glow.
+            for(int i=0;i<=12;i+=4){
+                const float t=float(i)/12.f; const glm::vec2 p=glm::mix(start,end,t);
+                add({p.x,2.65f-.38f*std::sin(3.1415926f*t),p.y},{0,-1,0},2.3f,-1.f,bulbs[(i+side)%4],1.35f);
+            }
         }
         return out;
     }
     void uploadVillageLights(GLuint program, const SceneState& state) {
-        auto lights = villageLights(state); int count = static_cast<int>(lights.size());
+        auto lights = villageLights(state); int count = static_cast<int>(glm::min(lights.size(), static_cast<std::size_t>(MaxVillageLights)));
         glUniform1i(glGetUniformLocation(program, "vLightCount"), count);
         glm::vec4 p[MaxVillageLights] = {}, d[MaxVillageLights] = {}, c[MaxVillageLights] = {};
         for (int i = 0;i < count;++i) { p[i] = lights[i].posRadius;d[i] = lights[i].directionCone;c[i] = lights[i].colorPower; }
@@ -310,7 +326,7 @@ namespace {
     struct SnowSurface { glm::vec3 center, scale; float yaw; bool cone; int group; };
     std::vector<SnowSurface> villageSurfaces;
     std::vector<float> surfaceSnow;
-    void refreshVillageSurfaces(float time) {
+    void refreshVillageSurfaces(float time, bool firstPerson) {
         villageSurfaces.clear();
         auto add = [](glm::vec3 p, glm::vec3 size, float yaw, bool cone, int group) {
             villageSurfaces.push_back({ villageToSnow(p),size * VillageScale,yaw,cone,group });
@@ -318,7 +334,7 @@ namespace {
         for (int i = 0;i < 6;++i) {
             float a = 6.2831853f * i / 6.f;
             float x = std::sin(a) * Village::HomeRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius;
-            add({ x,1.39f,z }, { 1.28f,.8f,1.18f }, a + 3.1415926f, true, 0);
+            add({ x,1.48f*1.9f,z }, { 2.10f*1.22f,.72f*1.9f,1.79f*1.22f }, a + 3.1415926f, false, 0);
         }
         for (int i = 0;i < 7;++i) {
             float t = i / 6.f;
@@ -326,17 +342,45 @@ namespace {
         }
         for (int i = 0;i < 8;++i) {
             float a = 6.2831853f * i / 8.f, x = std::sin(a) * Village::OuterTreeRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::OuterTreeRadius;
-            const float k = .82f;
+            const float k = .62f;
             add({ x,1.f * k,z }, { .85f * k,1.5f * k,.85f * k }, 0, true, 1);
             add({ x,1.65f * k,z }, { .62f * k,1.25f * k,.62f * k }, 0, true, 1);
             add({ x,2.12f * k,z }, { .40f * k,.95f * k,.40f * k }, 0, true, 1);
         }
-        add({ Village::StationX,1.91f,Village::StationZ - .02f }, { 2.25f,.05f,1.02f }, 0, false, 2);
-        for (int i = 0;i < 3;++i) {
+        add({ Village::StationX-.02f*std::sin(Village::StationYaw),1.91f,
+              Village::StationZ-.02f*std::cos(Village::StationYaw) },
+            { 2.25f,.05f,1.02f }, Village::StationYaw, false, 2);
+        for (int i = 0;i < Village::TrainCarCount;++i) {
             float a = time * Village::TrainAngularSpeed - i * Village::TrainCarSpacing;
             float x = std::sin(a) * Village::TrainRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::TrainRadius;
             if (i == 0) add({ x - .43f * std::cos(a),1.18f,z + .43f * std::sin(a) }, { .62f,.10f,.90f }, a, false, 2);
             else add({ x,1.32f,z }, { 1.40f,.025f,.96f }, a, false, 2);
+        }
+        // Smaller horizontal surfaces use the same positions as the visible village.
+        for(int i=0;i<6;++i){
+            const float a=6.2831853f*i/6.f,yaw=a+3.1415926f,c=std::cos(yaw),s=std::sin(yaw);
+            const glm::vec3 home(std::sin(a)*Village::HomeRadius,0,Village::PlazaCenterZ+std::cos(a)*Village::HomeRadius);
+            auto homePart=[&](glm::vec3 p,glm::vec3 size,int group){
+                add(home+glm::vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z),size,yaw,false,group);
+            };
+            homePart({-.58f*1.22f,1.91f*1.9f,-.32f*1.22f},{.31f*1.22f,.08f*1.9f,.31f*1.22f},2);
+            homePart({0,.95f*1.9f,.84f*1.22f},{.74f*1.22f,.28f*1.9f,.46f*1.22f},3);
+            const float giftRadius=firstPerson?Village::InnerGiftRadius:Village::ExteriorGiftRadius;
+            add({std::sin(a)*giftRadius,.375f,Village::PlazaCenterZ+std::cos(a)*giftRadius},{.46f,.035f,.46f},0,false,2);
+            if(i!=0){
+                const float b=6.2831853f*(i+.5f)/6.f,byaw=b+3.1415926f;
+                const glm::vec3 bench(std::sin(b)*Village::BenchRadius,0,Village::PlazaCenterZ+std::cos(b)*Village::BenchRadius);
+                for(float z:{-.14f,0.f,.14f}) add(bench+glm::vec3(std::sin(byaw)*z,.23f,std::cos(byaw)*z),{1.18f,.08f,.12f},byaw,false,2);
+                add({std::sin(b)*Village::PlazaLampRadius,1.15f,Village::PlazaCenterZ+std::cos(b)*Village::PlazaLampRadius},{.18f,.15f,.18f},0,true,2);
+            }
+        }
+        for(int i=0;i<8;++i){
+            const float a=6.2831853f*i/8.f;
+            add({std::sin(a)*Village::OuterLampRadius,1.15f,Village::PlazaCenterZ+std::cos(a)*Village::OuterLampRadius},{.18f,.15f,.18f},0,true,2);
+        }
+        for(float side:{-1.25f,1.25f}){
+            const float a=Village::StationYaw,r=8.5f;
+            add({std::sin(a)*r+std::cos(a)*side,1.15f,Village::PlazaCenterZ+std::cos(a)*r-std::sin(a)*side},{.18f,.15f,.18f},0,true,2);
         }
         if (surfaceSnow.size() != villageSurfaces.size()) surfaceSnow.assign(villageSurfaces.size(), 0.f);
     }
@@ -346,6 +390,10 @@ namespace {
     }
     float surfaceY(const SnowSurface& o, float x, float z) {
         glm::vec2 p = surfaceLocal(o, x, z);
+        if (o.group == 0 || o.group == 3) {
+            if (std::abs(p.x)>o.scale.x*.5f || std::abs(p.y)>o.scale.z*.5f) return -100.f;
+            return o.center.y+o.scale.y*(.5f-2.f*std::abs(p.x)/o.scale.x);
+        }
         if (o.cone) { float r = glm::length(glm::vec2(p.x / o.scale.x, p.y / o.scale.z));if (r > 1.f)return -100.f;return o.center.y + o.scale.y * (.5f - r); }
         if (std::abs(p.x) > o.scale.x * .5f || std::abs(p.y) > o.scale.z * .5f)return -100.f;
         return o.center.y + o.scale.y * .5f;
@@ -373,7 +421,7 @@ namespace {
         return std::abs(x - st.x) < 1.25f * VillageScale && std::abs(z - st.z) < .37f * VillageScale;
     }
     void updateVillageSnow(const SceneState& state, float dt) {
-        refreshVillageSurfaces(state.timeSeconds);
+        refreshVillageSurfaces(state.timeSeconds, state.firstPerson);
         float roof = 0.f, tree = 0.f;int nr = 0, nt = 0;
         for (std::size_t i = 0;i < surfaceSnow.size();++i) {
             auto& h = surfaceSnow[i];
@@ -531,7 +579,7 @@ namespace {
             modified.insert(mainPos, "uniform mat4 uModel;\n");
         }
         mainPos = modified.find("void main");
-        modified.insert(mainPos, "uniform int vLightCount; uniform vec4 vLightPos[48],vLightDir[48],vLightColor[48]; uniform float villageNight;\n");
+        modified.insert(mainPos, "uniform int vLightCount; uniform vec4 vLightPos[128],vLightDir[128],vLightColor[128]; uniform float villageNight; uniform float stringBulbEmission;\n");
         mainPos = modified.find("void main");
         std::size_t brace = modified.find('{', mainPos);
         if (brace == std::string::npos) return;
@@ -557,6 +605,7 @@ namespace {
         for(int i=0;i<vLightCount;++i){
             vec3 delta=vLightPos[i].xyz-vWorldPosition;
             float r=length(delta), q=r/max(vLightPos[i].w,.001);
+            if(q>=1.0) continue;
             vec3 Lp=delta/max(r,.001);
             float cone=vLightDir[i].w<0.0?1.0:smoothstep(vLightDir[i].w,min(.98,vLightDir[i].w+.35),dot(-Lp,vLightDir[i].xyz));
             float fall=pow(max(0.0,1.0-q),2.0)/(1.0+12.0*q*q);
@@ -565,6 +614,11 @@ namespace {
         }
         c+=uColor*localLight;
         c=c/(1.0+.35*max(max(c.r,c.g),c.b));
+    }
+    if(stringBulbEmission > .5){
+        vec3 glowColor=mix(uColor,vec3(1.0),.28);
+        FragColor=vec4(glowColor,uAlpha);
+        return;
     }
     bool litLantern = distance(uColor,vec3(1.0,.78,.38)) < .002 &&
         (distance(puffScale,vec3(.22,.26,.22)) < .003 || distance(puffScale,vec3(.066,.078,.066)) < .001);
@@ -670,20 +724,21 @@ void main(){
         if (glassProgram) return;
         const char* vs = R"GLSL(#version 330 core
 layout(location=0) in vec3 p;
-uniform mat4 view,projection;
+uniform mat4 view,projection;uniform vec3 domeCenter;uniform float domeRadius;
 out vec3 world;
-void main(){world=p*5.0;gl_Position=projection*view*vec4(world,1.0);}
+void main(){world=domeCenter+p*domeRadius;gl_Position=projection*view*vec4(world,1.0);}
 )GLSL";
         const char* fs = R"GLSL(#version 330 core
 in vec3 world;out vec4 color;
-uniform vec3 eye;uniform float opacity;uniform float night;
+uniform vec3 eye;uniform float opacity;uniform float night;uniform vec3 domeCenter;uniform int insideDome;
 uniform sampler2D sceneCopy;uniform vec4 viewport;uniform mat4 view;
 uniform float frost;uniform vec4 brush[32];uniform int canRefract;
 float hash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
 float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
 return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
 void main(){
- vec3 N=normalize(world), V=normalize(eye-world);
+ vec3 N=normalize(world-domeCenter), V=normalize(eye-world);
+ if(insideDome!=0) N=-N;
  float nv=dot(N,V);if(nv<=0.0)discard;
  float F=.04+.96*pow(1.0-clamp(nv,0.0,1.0),5.0);
  vec3 R=reflect(-V,N);
@@ -733,7 +788,7 @@ void main(){
         GLint active = 0, oldTexture = 0, vp[4], samples = 0;
         glGetIntegerv(GL_ACTIVE_TEXTURE, &active);glActiveTexture(GL_TEXTURE0);glGetIntegerv(GL_TEXTURE_BINDING_2D, &oldTexture);
         glGetIntegerv(GL_VIEWPORT, vp);glGetIntegerv(GL_SAMPLES, &samples);
-        bool canRefract = vp[2] > 0 && vp[3] > 0 && samples <= 1;
+        bool canRefract = !state.firstPerson && vp[2] > 0 && vp[3] > 0 && samples <= 1;
         if (canRefract) {
             if (!glassSceneTex)glGenTextures(1, &glassSceneTex);
             glBindTexture(GL_TEXTURE_2D, glassSceneTex);
@@ -746,6 +801,9 @@ void main(){
             glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, vp[0], vp[1], vp[2], vp[3]);
         }
         glUseProgram(glassProgram);glBindVertexArray(glassVAO);
+        glUniform3f(glGetUniformLocation(glassProgram,"domeCenter"),0.f,0.f,state.firstPerson?Village::PlazaCenterZ:0.f);
+        glUniform1f(glGetUniformLocation(glassProgram,"domeRadius"),state.firstPerson?5.f/Village::ExteriorScale:5.f);
+        glUniform1i(glGetUniformLocation(glassProgram,"insideDome"),state.firstPerson?1:0);
         glUniform1i(glGetUniformLocation(glassProgram, "sceneCopy"), 0);glUniform1i(glGetUniformLocation(glassProgram, "canRefract"), canRefract ? 1 : 0);
         glUniform4f(glGetUniformLocation(glassProgram, "viewport"), float(vp[0]), float(vp[1]), float(vp[2]), float(vp[3]));
         glUniform1f(glGetUniformLocation(glassProgram, "frost"), frostAmount);
@@ -770,7 +828,7 @@ void main(){vec4 w=model*vec4(p,1);world=w.xyz;N=mat3(transpose(inverse(model)))
         const char* fs = R"GLSL(#version 330 core
 
 in vec3 world,N; in vec2 texUV; in float trailAmount; out vec4 color;
-uniform int vLightCount; uniform vec4 vLightPos[48],vLightDir[48],vLightColor[48];
+uniform int vLightCount; uniform vec4 vLightPos[128],vLightDir[128],vLightColor[128];
 uniform sampler2D tex; uniform int lamp, kind; uniform float night; uniform vec3 eye; uniform float depth, roofCover, treeCover;
 uniform vec2 plazaCenter; uniform float plazaRadius;
 void main(){
@@ -815,7 +873,7 @@ void main(){
  vec3 light=mix(vec3(.40,.43,.46),vec3(.23,.27,.34),night);
  light+=(mix(vec3(.85,.81,.72),vec3(.18,.21,.28),night))*max(dot(normal,normalize(mix(vec3(.4,1,.3),vec3(-.65,1,.45),night))),0.0);
  for(int i=0;i<vLightCount;++i){
-  vec3 d=vLightPos[i].xyz-world;float r=length(d),range=vLightPos[i].w;vec3 L=d/max(r,.001);
+  vec3 d=vLightPos[i].xyz-world;float r=length(d),range=vLightPos[i].w;if(r>=range) continue;vec3 L=d/max(r,.001);
   float cone=vLightDir[i].w<0.0?1.0:smoothstep(vLightDir[i].w,min(.99,vLightDir[i].w+.18),dot(-L,vLightDir[i].xyz));
   float q=r/max(range,.001);float fall=pow(max(0.0,1.0-q),2.0)/(1.0+12.0*q*q);float facing=max(dot(normal,L),0.0);
   light+=vLightColor[i].rgb*vLightColor[i].w*cone*fall*facing*mix(.20,1.0,night);
@@ -906,10 +964,10 @@ void main(){
         if (flakeProgram) return;
         const char* vs = R"GLSL(#version 330 core
 layout(location=0) in vec3 p; layout(location=2) in vec2 data;
-uniform int vLightCount; uniform vec4 vLightPos[48],vLightDir[48],vLightColor[48];
+uniform int vLightCount; uniform vec4 vLightPos[128],vLightDir[128],vLightColor[128];
 uniform mat4 view,projection; uniform int lamp;uniform float night;out float angle; out float opacity;out float warmth;
 void main(){vec4 q=view*vec4(p,1);gl_Position=projection*q;gl_PointSize=clamp(data.x*55.2/max(1.2,-q.z),2.5,13.2);angle=data.y;opacity=.84;
- warmth=0.0;for(int i=0;i<vLightCount;++i){vec3 d=p-vLightPos[i].xyz;float r=length(d);float cone=vLightDir[i].w<0.0?1.0:smoothstep(vLightDir[i].w,min(.99,vLightDir[i].w+.18),dot(d/max(r,.001),vLightDir[i].xyz));float fall=1.0-smoothstep(0.0,vLightPos[i].w,r);warmth+=cone*fall*fall*vLightColor[i].w*mix(.13,.56,night);}warmth=clamp(warmth,0.0,.85);}
+ warmth=0.0;}
 
 )GLSL";
         const char* fs = R"GLSL(#version 330 core
@@ -924,7 +982,7 @@ void main(){
     float radius=.74+.14*sin(a*3.0+angle)+.09*cos(a*5.0-angle);
     float alpha=(1.0-smoothstep(radius*.48,radius,r))*opacity;
     if(alpha<.03)discard;
-    color=vec4(mix(vec3(.95,.98,1.0),vec3(1.0,.66,.32),warmth),alpha);
+    color=vec4(vec3(.95,.98,1.0),alpha);
 }
 )GLSL";
         GLuint v = compileSurface(GL_VERTEX_SHADER, vs), f = compileSurface(GL_FRAGMENT_SHADER, fs);
@@ -1040,7 +1098,18 @@ void main(){
             const auto& o = villageSurfaces[i];float h = surfaceSnow[i];if (h < .005f)continue;
             const glm::vec3 white = glm::mix(glm::vec3(.96f, .98f, 1.f), glm::vec3(.49f, .59f, .72f), nightBlend);
             auto world = [&](glm::vec3 p) {float c = std::cos(o.yaw), q = std::sin(o.yaw);return o.center + glm::vec3(c * p.x + q * p.z, p.y, -q * p.x + c * p.z);};
-            if (o.cone) {
+            if (o.group == 0 || o.group == 3) {
+                const float width=o.scale.x*.5f*glm::clamp(h,0.f,1.f);
+                const float length=o.scale.z*.5f;
+                const float top=o.scale.y*.5f+.003f;
+                const float edge=top-o.scale.y*width/(o.scale.x*.5f);
+                for(float side:{-1.f,1.f}) {
+                    glm::vec3 a=world({0,top,-length}), b=world({0,top,length});
+                    glm::vec3 c=world({side*width,edge,length}), d=world({side*width,edge,-length});
+                    for(auto p:{a,b,c,a,c,d,c,b,a,d,c,a}) emit(p,white);
+                }
+            }
+            else if (o.cone) {
                 constexpr int segments = 40;constexpr int rings = 6;
                 auto point = [&](int j, int k) {float a = 6.2831853f * j / segments;
                 float cover = glm::clamp(h * (o.group == 1 ? .78f : .98f) + h * .11f * std::sin(a * 5.f + float(i)) + h * .05f * std::cos(a * 9.f), .008f, .99f);
@@ -1060,8 +1129,8 @@ void main(){
         for (std::size_t i = 0;i < villageSurfaces.size();++i) {
             const auto& o = villageSurfaces[i];if (o.group != 0 || surfaceSnow[i] < .55f)continue;
             for (int j = 0;j < 9;++j) {
-                float a = j * 6.2831853f / 9.f;float c = std::cos(o.yaw), q = std::sin(o.yaw);
-                float x = .95f * o.scale.x * std::cos(a), z = .95f * o.scale.z * std::sin(a);
+                float c = std::cos(o.yaw), q = std::sin(o.yaw);
+                float x = (j%2?-.49f:.49f)*o.scale.x, z = (float(j/2)/4.f-.5f)*o.scale.z;
                 glm::vec3 root = o.center + glm::vec3(c * x + q * z, -o.scale.y * .45f, -q * x + c * z);
                 float len = (surfaceSnow[i] - .55f) * (.065f + .045f * std::sin(j * 7.1f));
                 glm::vec3 col = glm::mix(glm::vec3(.78f, .91f, .98f), glm::vec3(.43f, .58f, .76f), nightBlend);
@@ -1098,18 +1167,18 @@ void main(){
                 push(center + normal * (side * radius * .18f), c);push(points[j], c);push(points[(j + 1) % 10], c);
             }
             };
-        const glm::vec3 topper(0.f, 6.55f, Village::PlazaCenterZ);
-        starMesh(topper, .43f, 0.f);starMesh(topper, .43f, 1.5707963f);
-        for (int i = 0;i < 6;++i) { float a = i * 2.399963f;starMesh(treeStarPosition(i), .16f, -a + 1.5707963f); }
+        const glm::vec3 topper(0.f, state.firstPerson ? 6.55f : 6.55f*1.35f, Village::PlazaCenterZ);
+        const float topperRadius=state.firstPerson ? .43f : .43f*1.2f;
+        starMesh(topper, topperRadius, 0.f);starMesh(topper, topperRadius, 1.5707963f);
         // Emissive fixtures and door panels, at the current village positions.
         auto fixture = [&](glm::vec3 p, glm::vec3 color, float alpha, float size) {add(glow, snowToViewWorld(villageToSnow(p), state.firstPerson), color, alpha, size * VillageScale * worldScale);};
         if (state.houseLight) {
             float strength = glm::mix(.35f, 1.f, nightBlend);
             auto lights = villageLights(state);
             for (std::size_t i = 0;i < lights.size();++i) {
-                if ((i >= 2 && i < 8) || i >= 29)continue; // doors and windows use their own emissive surfaces
-                auto& l = lights[i];float size = i < 2 ? 155.f : (i == 22 ? 185.f : (i > 22 ? 70.f : 170.f));
-                add(glow, glm::vec3(l.posRadius), glm::vec3(l.colorPower), (i >= 8 && i < 22 ? .64f : .48f) * strength, size * .76f * VillageScale * worldScale);
+                if ((i >= 2 && i < 8) || i >= 24)continue; // doors and windows use their own emissive surfaces
+                auto& l = lights[i];float size = i < 2 ? 155.f : (i == 23 ? 185.f : (i > 23 ? 70.f : 170.f));
+                add(glow, glm::vec3(l.posRadius), glm::vec3(l.colorPower), (i >= 8 && i < 23 ? .64f : .48f) * strength, size * .76f * VillageScale * worldScale);
             }
             for (int i = 0;i < 6;++i) {
                 float a = 6.2831853f * i / 6.f;glm::vec3 inward(-std::sin(a), 0, -std::cos(a)), right(-std::cos(a), 0, std::sin(a));
@@ -1121,8 +1190,16 @@ void main(){
             for (int i = 0;i < 6;++i) {
                 float a = 6.2831853f * i / 6.f;
                 glm::vec3 inward(-std::sin(a), 0, -std::cos(a)), right(-std::cos(a), 0, std::sin(a));
-                glm::vec3 center(std::sin(a) * Village::HomeRadius, .70f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius);
-                for (float side : {-.51f, .51f}) fixture(center + inward * .80f + right * side, { 1.f,.73f,.36f }, .22f * strength, 105.f);
+                glm::vec3 center(std::sin(a) * Village::HomeRadius, 1.33f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius);
+                for (float side : {-.6222f, .6222f}) fixture(center + inward * .91f + right * side, { 1.f,.73f,.36f }, .22f * strength, 105.f);
+            }
+            const glm::vec3 stringColors[]={{1.f,.74f,.29f},{.95f,.23f,.19f},{.92f,.84f,.56f},{.28f,.65f,.38f}};
+            for(int side=0;side<6;++side){
+                const float a=6.2831853f*side/6.f,b=6.2831853f*(side+1)/6.f;
+                const glm::vec2 start(std::sin(a)*8.05f,Village::PlazaCenterZ+std::cos(a)*8.05f);
+                const glm::vec2 end(std::sin(b)*8.05f,Village::PlazaCenterZ+std::cos(b)*8.05f);
+                for(int i=0;i<=12;++i){float t=float(i)/12.f;glm::vec2 p=glm::mix(start,end,t);
+                    fixture({p.x,2.65f-.38f*std::sin(3.1415926f*t),p.y},stringColors[(i+side)%4],.48f*strength,65.f);}
             }
             for (int i = 0;i < 36;++i) { float t = float(i) / 35.f, a = t * 12.f * 3.1415926f, r = 2.05f * (1.f - .68f * t);glm::vec3 c = i % 3 == 0 ? glm::vec3(1.f, .82f, .38f) : i % 3 == 1 ? glm::vec3(.35f, .78f, 1.f) : glm::vec3(1.f, .42f, .28f);fixture({ std::cos(a) * r,.62f + t * 5.9f,Village::PlazaCenterZ + std::sin(a) * r }, c, strength * (.53f + .12f * std::sin(state.timeSeconds * 1.2f + i)), 82.f); }
         }
@@ -1146,8 +1223,9 @@ void main(){
         for (int cabin = 0;cabin < 6;++cabin) {
             const float a = 6.2831853f * cabin / 6.f, yaw = a + 3.1415926f;
             const float c = std::cos(yaw), sn = std::sin(yaw);
-            const glm::vec3 stack(std::sin(a) * Village::HomeRadius + c * (-.54f) + sn * (-.20f),
-                1.51f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius - sn * (-.54f) + c * (-.20f));
+            const float chimneyX=-.58f*1.22f, chimneyZ=-.32f*1.22f;
+            const glm::vec3 stack(std::sin(a) * Village::HomeRadius + c * chimneyX + sn * chimneyZ,
+                1.95f*1.9f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius - sn * chimneyX + c * chimneyZ);
             for (int j = 0;j < 36;++j) {
                 const float age = std::fmod(state.timeSeconds + float(j) * 4.8f / 36.f + cabin * .73f, 4.8f);
                 const float born = state.timeSeconds - age;if (born < 0.f)continue;
@@ -1207,7 +1285,7 @@ namespace Wonwoo {
         if (!surfaceProgram || !flakeProgram) {
             std::cerr << "[Snow V5] shader setup failed: surface=" << surfaceProgram << " flakes=" << flakeProgram << std::endl;
         }
-        refreshVillageSurfaces(state.timeSeconds);
+        refreshVillageSurfaces(state.timeSeconds, state.firstPerson);
         resetParticles();
         if (snowVAO != 0) return;
 
@@ -1327,7 +1405,7 @@ namespace Wonwoo {
         if (key == GLFW_KEY_RIGHT_BRACKET) state.domeAlpha = glm::min(.65f, state.domeAlpha + .05f);
         if (key == GLFW_KEY_F6 && action == GLFW_PRESS) {
             previewSnow();
-            refreshVillageSurfaces(state.timeSeconds);for (auto& h : surfaceSnow)h = .85f;
+            refreshVillageSurfaces(state.timeSeconds, state.firstPerson);for (auto& h : surfaceSnow)h = .85f;
             titleTimer = 1.f;
         }
         if (key == GLFW_KEY_G && action == GLFW_PRESS) {
@@ -1432,7 +1510,7 @@ namespace Wonwoo {
         renderTransition(state);
         renderContents(context, state);
         renderDecor(context, state);
-        if (!state.firstPerson) renderGlass(context, state);
+        renderGlass(context, state);
     }
 
     void reset(SceneState& state) {

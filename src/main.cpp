@@ -421,12 +421,6 @@ void drawInteriorVillage(){
         draw(sphere,{treeX+std::cos(angle)*radius,y,treeZ+std::sin(angle)*radius},
              {.065f,.065f,.065f},lightColors[i%3]);
     }
-    // A bright golden topper is visible from all directions.
-    draw(box,{treeX,6.55f,treeZ},{.07f,.65f,.07f},{1.0f,.78f,.25f});
-    for(int i=0;i<4;++i)
-        drawRotated(box,{treeX,6.55f,treeZ},{.50f,.065f,.065f},
-                    {1.0f,.78f,.25f},3.1415926f*i/4.0f);
-    draw(sphere,{treeX,6.55f,treeZ},{.15f,.15f,.15f},{1.0f,.83f,.38f});
     villageTransform=originalVillageTransform;
     const glm::vec3 presents[]={{.72f,.13f,.12f},{.13f,.43f,.24f},{.94f,.70f,.26f}};
     const float giftRadius=state.firstPerson?Village::InnerGiftRadius:Village::ExteriorGiftRadius;
@@ -472,7 +466,9 @@ void drawInteriorVillage(){
             const glm::vec3 wirePoint(p.x,h+.025f,p.y);
             if(i>0) drawLightWire(previous,wirePoint);
             previous=wirePoint;
+            glUniform1f(glGetUniformLocation(program,"stringBulbEmission"),state.houseLight?1.0f:0.0f);
             draw(sphere,{p.x,h,p.y},{.07f,.07f,.07f},bulbs[(i+side)%4]);
+            glUniform1f(glGetUniformLocation(program,"stringBulbEmission"),0.0f);
         }
     }
 

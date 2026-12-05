@@ -142,7 +142,8 @@ void update(SceneState& state, float deltaTime) {
             const float yaw=angle;
             const float along=std::cos(yaw)*delta.x-std::sin(yaw)*delta.y;
             const float across=std::sin(yaw)*delta.x+std::cos(yaw)*delta.y;
-            if (std::abs(along)<Village::TrainCarHalfLength && std::abs(across)<Village::TrainCarHalfWidth) return car;
+            // Include the snowman's footprint so landing near the edge is reliable.
+            if (std::abs(along)<Village::TrainCarHalfLength+.16f && std::abs(across)<Village::TrainCarHalfWidth+.16f) return car;
         }
         return -1;
     };
@@ -210,6 +211,17 @@ void update(SceneState& state, float deltaTime) {
     candidate = center + glm::vec2(0.0f, step.z);
     if (glm::length(candidate) <= (state.firstPerson ? 16.6f : 4.0f) && !collides(candidate,state.firstPerson,state.jumpHeight)) center = candidate;
     state.snowmanPosition = glm::vec3(center.x - 0.35f, 0.0f, center.y - 1.55f);
+    if (state.firstPerson && state.trainCarIndex<0 && state.jumpVelocity<0.0f &&
+        state.jumpHeight>=Village::TrainDeckHeight && state.jumpHeight<=Village::TrainDeckHeight+.18f) {
+        const int car=carAt(center);
+        if(car>=0){
+            state.trainCarIndex=car;
+            state.jumpHeight=Village::TrainDeckHeight;
+            state.jumpVelocity=0.0f;
+            state.onStationPlatform=false;
+            state.onBench=false;
+        }
+    }
     if (state.firstPerson && state.onBench && !benchSeatAt(center)) {
         state.onBench=false;
         state.jumpVelocity=-0.001f;

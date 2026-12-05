@@ -5,9 +5,22 @@
 
 namespace Village {
 constexpr float PlazaCenterZ = -2.2f;
-constexpr float TrainRadius = 9.1f;
-constexpr float TrainAngularSpeed = 0.12f;
-constexpr float TrainDeckHeight = 0.72f;
+constexpr float ExteriorScale = 0.30f;
+constexpr float HomeRadius = 9.5f;
+constexpr float BenchRadius = 5.3f;
+constexpr float PlazaLampRadius = 6.8f;
+constexpr float OuterLampRadius = 11.4f;
+constexpr float OuterTreeRadius = 14.4f;
+constexpr float StationX = 2.2f;
+constexpr float StationZ = 9.25f;
+constexpr float StationPlatformHeight = 0.23f;
+constexpr float TrainRadius = 13.3f;
+constexpr float TrainAngularSpeed = 0.082f;
+constexpr float TrainDeckHeight = 0.38f;
+constexpr float TrainRoofHeight = 1.32f;
+constexpr float TrainCarSpacing = 0.13f;
+constexpr float TrainCarHalfLength = 0.72f;
+constexpr float TrainCarHalfWidth = 0.48f;
 }
 
 struct SceneState {
@@ -23,6 +36,7 @@ struct SceneState {
     float jumpHeight = 0.0f;
     float jumpVelocity = 0.0f;
     int trainCarIndex = -1;
+    bool onStationPlatform = false;
     bool domeVisible = true;
     float domeAlpha = 0.22f;
     glm::vec3 snowmanPosition{0.0f, 0.0f, 0.0f};

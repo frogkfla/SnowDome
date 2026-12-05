@@ -9,6 +9,7 @@
 #include <random>
 #include <vector>
 #include <string>
+#include <algorithm>
 
 namespace {
     // 2:    +   .  : y-up,   5.
@@ -18,15 +19,15 @@ namespace {
     constexpr float SpawnDiskRadius = 4.4f;
     bool accumulation = true;
     constexpr float GroundY = 0.06f;  //   
-    constexpr float SnowPointSize = 5.0f;
+    constexpr float SnowPointSize = 5.75f;
     constexpr unsigned int SnowSeed = 2026;
 
     struct SnowParticle {
         glm::vec3 position;
         float fallSpeed;
         glm::vec3 drift{ 0.0f }; //    
-        float phase=0.0f, drag=2.0f, size=1.0f, liftThreshold=.25f, liftHeight=.7f;
-        bool settled=false;
+        float phase = 0.0f, drag = 2.0f, size = 1.0f, liftThreshold = .25f, liftHeight = .7f;
+        bool settled = false;
     };
 
     std::vector<SnowParticle> particles;
@@ -37,7 +38,7 @@ namespace {
 
     //     GLFW     .
     bool snowWasEnabled = false;
-    float snowWakeBudget=0.0f, snowTurbulence=0.0f, snowSwirl=0.0f, snowUpdraft=0.0f;
+    float snowWakeBudget = 0.0f, snowTurbulence = 0.0f, snowSwirl = 0.0f, snowUpdraft = 0.0f;
     bool rightWasDown = false;
     double previousMouseX = 0.0, previousMouseY = 0.0;
     glm::vec3 screenRight(1.f, 0.f, 0.f), screenUp(0.f, 1.f, 0.f);
@@ -195,12 +196,12 @@ namespace {
                 randomFloat(GroundY, SnowRadius),
                 randomFloat(-SnowRadius, SnowRadius));
         } while (glm::dot(p, p) > SnowRadius * SnowRadius);
-        SnowParticle result{p,randomFloat(.10f,.32f)};
-        result.phase=randomFloat(0.0f,6.2831853f);
-        result.drag=randomFloat(1.4f,3.1f);
-        result.size=randomFloat(.55f,1.2f);
-        result.liftThreshold=randomFloat(.08f,.72f);
-        result.liftHeight=randomFloat(.24f,.94f);
+        SnowParticle result{ p,randomFloat(.10f,.32f) };
+        result.phase = randomFloat(0.0f, 6.2831853f);
+        result.drag = randomFloat(1.4f, 3.1f);
+        result.size = randomFloat(.55f, 1.2f);
+        result.liftThreshold = randomFloat(.08f, .72f);
+        result.liftHeight = randomFloat(.24f, .94f);
         return result;
     }
 
@@ -213,9 +214,9 @@ namespace {
         } while (x * x + z * z > SpawnDiskRadius * SpawnDiskRadius);
         float y = std::sqrt(SnowRadius * SnowRadius - x * x - z * z) - 0.05f;
         particle.position = glm::vec3(x, y, z);
-        particle.fallSpeed = randomFloat(.10f,.32f);
+        particle.fallSpeed = randomFloat(.10f, .32f);
         particle.drift = glm::vec3(0.0f);
-        particle.settled=false;
+        particle.settled = false;
     }
 
 
@@ -246,6 +247,148 @@ namespace {
             h = glm::max(h, TreeY[k] + TreeH[k] * (.5f - r / TreeR[k]));
         return h;
     }
+    // Village geometry uses local coordinates; simulation uses the exterior scale.
+    // The exact transforms match renderScene/drawInteriorVillage in main.cpp.
+    constexpr float VillageScale = Village::ExteriorScale;
+    glm::vec3 villageToSnow(glm::vec3 p) { p.z -= Village::PlazaCenterZ; return p * VillageScale; }
+    glm::vec3 snowToViewWorld(glm::vec3 p, bool firstPerson) {
+        if (!firstPerson) return p;
+        p /= VillageScale; p.z += Village::PlazaCenterZ; return p;
+    }
+    // Small star ornaments on the outer faces of the seven-layer center tree.
+    glm::vec3 treeStarPosition(int i) {
+        const float a = float(i) * 2.399963f;
+        const int layer = i + 1;
+        const float t = float(layer) / 6.f;
+        const float cy = .85f + t * 4.9f;
+        const float h = 1.55f - t * .48f;
+        const float r = (2.35f - t * 1.72f) * .72f + .10f;
+        return { std::cos(a) * r, cy - .22f * h, Village::PlazaCenterZ + std::sin(a) * r };
+    }
+    struct VillageLight { glm::vec4 posRadius, directionCone, colorPower; };
+    constexpr int MaxVillageLights = 48;
+    std::vector<VillageLight> villageLights(const SceneState& state) {
+        std::vector<VillageLight> out;
+        if (!state.houseLight) return out;
+        const float scale = state.firstPerson ? 1.f : VillageScale;
+        auto add = [&](glm::vec3 p, glm::vec3 d, float radius, float cone, glm::vec3 color, float power) {
+            p = snowToViewWorld(villageToSnow(p), state.firstPerson);
+            out.push_back({ glm::vec4(p,radius * scale),glm::vec4(glm::normalize(d),cone),glm::vec4(color,power) });
+            };
+        float a = state.timeSeconds * Village::TrainAngularSpeed;
+        glm::vec3 forward(std::cos(a), 0, -std::sin(a));
+        glm::vec3 head(std::sin(a) * Village::TrainRadius, .52f, Village::PlazaCenterZ + std::cos(a) * Village::TrainRadius);
+        for (float side : {-.25f, .25f}) add(head + forward * (Village::TrainCarHalfLength + .14f) + glm::vec3(std::sin(a) * side, 0, std::cos(a) * side), forward + glm::vec3(0, -.16f, 0), 6.0f, .48f, { 1.f,.86f,.62f }, 4.5f);
+        for (int i = 0;i < 6;++i) {
+            float a = 6.2831853f * i / 6.f; glm::vec3 inward(-std::sin(a), 0, -std::cos(a));
+            glm::vec3 p(std::sin(a) * Village::HomeRadius, .30f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius);
+            add(p + inward * .76f, inward + glm::vec3(0, -.36f, 0), 3.35f, .05f, { 1.f,.67f,.30f }, 2.55f);
+        }
+        for (int i = 0;i < 14;++i) {
+            float a = i < 6 ? 6.2831853f * (i + .5f) / 6.f : 6.2831853f * (i - 6) / 8.f;float r = i < 6 ? Village::PlazaLampRadius : Village::OuterLampRadius;
+            add({ std::sin(a) * r,.96f,Village::PlazaCenterZ + std::cos(a) * r }, { 0,-1,0 }, 3.35f, 0.f, { 1.f,.76f,.40f }, 6.0f);
+        }
+        add({ 0,6.55f,Village::PlazaCenterZ }, { 0,-1,0 }, 3.8f, -1.f, { 1.f,.80f,.34f }, 2.2f);
+        for (int i = 0;i < 6;++i) add(treeStarPosition(i), { 0,-1,0 }, 1.55f, -1.f, { 1.f,.74f,.28f }, 1.05f);
+        // Each cabin has two windows; keep these after the existing lights.
+        for (int i = 0;i < 6;++i) {
+            float a = 6.2831853f * i / 6.f;
+            glm::vec3 inward(-std::sin(a), 0, -std::cos(a)), right(-std::cos(a), 0, std::sin(a));
+            glm::vec3 center(std::sin(a) * Village::HomeRadius, .70f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius);
+            for (float side : {-.51f, .51f})
+                add(center + inward * .81f + right * side, inward + glm::vec3(0, -.28f, 0), 3.5f, 0.f, { 1.f,.76f,.43f }, 3.23f);
+        }
+        return out;
+    }
+    void uploadVillageLights(GLuint program, const SceneState& state) {
+        auto lights = villageLights(state); int count = static_cast<int>(lights.size());
+        glUniform1i(glGetUniformLocation(program, "vLightCount"), count);
+        glm::vec4 p[MaxVillageLights] = {}, d[MaxVillageLights] = {}, c[MaxVillageLights] = {};
+        for (int i = 0;i < count;++i) { p[i] = lights[i].posRadius;d[i] = lights[i].directionCone;c[i] = lights[i].colorPower; }
+        if (count) { glUniform4fv(glGetUniformLocation(program, "vLightPos[0]"), count, glm::value_ptr(p[0]));glUniform4fv(glGetUniformLocation(program, "vLightDir[0]"), count, glm::value_ptr(d[0]));glUniform4fv(glGetUniformLocation(program, "vLightColor[0]"), count, glm::value_ptr(c[0])); }
+    }
+    struct SnowSurface { glm::vec3 center, scale; float yaw; bool cone; int group; };
+    std::vector<SnowSurface> villageSurfaces;
+    std::vector<float> surfaceSnow;
+    void refreshVillageSurfaces(float time) {
+        villageSurfaces.clear();
+        auto add = [](glm::vec3 p, glm::vec3 size, float yaw, bool cone, int group) {
+            villageSurfaces.push_back({ villageToSnow(p),size * VillageScale,yaw,cone,group });
+            };
+        for (int i = 0;i < 6;++i) {
+            float a = 6.2831853f * i / 6.f;
+            float x = std::sin(a) * Village::HomeRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius;
+            add({ x,1.39f,z }, { 1.28f,.8f,1.18f }, a + 3.1415926f, true, 0);
+        }
+        for (int i = 0;i < 7;++i) {
+            float t = i / 6.f;
+            add({ 0,.85f + t * 4.9f,Village::PlazaCenterZ }, { 2.35f - t * 1.72f,1.55f - t * .48f,2.35f - t * 1.72f }, 0, true, 1);
+        }
+        for (int i = 0;i < 8;++i) {
+            float a = 6.2831853f * i / 8.f, x = std::sin(a) * Village::OuterTreeRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::OuterTreeRadius;
+            const float k = .82f;
+            add({ x,1.f * k,z }, { .85f * k,1.5f * k,.85f * k }, 0, true, 1);
+            add({ x,1.65f * k,z }, { .62f * k,1.25f * k,.62f * k }, 0, true, 1);
+            add({ x,2.12f * k,z }, { .40f * k,.95f * k,.40f * k }, 0, true, 1);
+        }
+        add({ Village::StationX,1.91f,Village::StationZ - .02f }, { 2.25f,.05f,1.02f }, 0, false, 2);
+        for (int i = 0;i < 3;++i) {
+            float a = time * Village::TrainAngularSpeed - i * Village::TrainCarSpacing;
+            float x = std::sin(a) * Village::TrainRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::TrainRadius;
+            if (i == 0) add({ x - .43f * std::cos(a),1.18f,z + .43f * std::sin(a) }, { .62f,.10f,.90f }, a, false, 2);
+            else add({ x,1.32f,z }, { 1.40f,.025f,.96f }, a, false, 2);
+        }
+        if (surfaceSnow.size() != villageSurfaces.size()) surfaceSnow.assign(villageSurfaces.size(), 0.f);
+    }
+    glm::vec2 surfaceLocal(const SnowSurface& o, float x, float z) {
+        float dx = x - o.center.x, dz = z - o.center.z, c = std::cos(o.yaw), q = std::sin(o.yaw);
+        return { c * dx - q * dz,q * dx + c * dz };
+    }
+    float surfaceY(const SnowSurface& o, float x, float z) {
+        glm::vec2 p = surfaceLocal(o, x, z);
+        if (o.cone) { float r = glm::length(glm::vec2(p.x / o.scale.x, p.y / o.scale.z));if (r > 1.f)return -100.f;return o.center.y + o.scale.y * (.5f - r); }
+        if (std::abs(p.x) > o.scale.x * .5f || std::abs(p.y) > o.scale.z * .5f)return -100.f;
+        return o.center.y + o.scale.y * .5f;
+    }
+    bool objectLanding(glm::vec3 before, glm::vec3 after, bool accumulate) {
+        if (after.y >= before.y)return false;
+        int best = -1;float top = -100.f;
+        for (std::size_t i = 0;i < villageSurfaces.size();++i) {
+            float y = surfaceY(villageSurfaces[i], after.x, after.z);
+            if (y > -99.f && y > top && before.y >= y && after.y <= y) { top = y;best = int(i); }
+        }
+        if (best < 0)return false;
+        if (accumulate)surfaceSnow[best] = glm::min(1.f, surfaceSnow[best] + .008f * DepositScale);
+        return true;
+    }
+    bool groundBlocked(float x, float z) {
+        for (int i = 0;i < 6;++i) {
+            float a = 6.2831853f * i / 6.f;glm::vec3 c = villageToSnow({ std::sin(a) * Village::HomeRadius,0,Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius });
+            float dx = x - c.x, dz = z - c.z, cs = std::cos(a), sn = std::sin(a);
+            if (std::abs(cs * dx - sn * dz) < .88f * VillageScale && std::abs(sn * dx + cs * dz) < .74f * VillageScale)return true;
+        }
+        // Keep rail tracks visible and avoid burying the station platform.
+        if (std::abs(std::sqrt(x * x + z * z) - Village::TrainRadius * VillageScale) < .44f * VillageScale)return true;
+        glm::vec3 st = villageToSnow({ Village::StationX,0,Village::StationZ });
+        return std::abs(x - st.x) < 1.25f * VillageScale && std::abs(z - st.z) < .37f * VillageScale;
+    }
+    void updateVillageSnow(const SceneState& state, float dt) {
+        refreshVillageSurfaces(state.timeSeconds);
+        float roof = 0.f, tree = 0.f;int nr = 0, nt = 0;
+        for (std::size_t i = 0;i < surfaceSnow.size();++i) {
+            auto& h = surfaceSnow[i];
+            if (accumulation && state.snowEnabled)h += dt * (villageSurfaces[i].group == 1 ? .024f : .022f);
+            h -= dt * (.0005f + .003f * (1.f - nightBlend)) * (state.snowEnabled ? .2f : 1.f);
+            if (shakeStrength > .35f && rightWasDown) {
+                float removed = glm::min(h, dt * .10f * shakeStrength);h -= removed;
+                if (removed > 0.f && shed.size() < ShedMax && randomFloat(0.f, 1.f) < dt * 3.f) { const auto& o = villageSurfaces[i];float a = randomFloat(0.f, 6.2831853f), r = .65f;glm::vec3 p = o.center + glm::vec3(std::cos(a) * o.scale.x * r, 0, std::sin(a) * o.scale.z * r);p.y = surfaceY(o, p.x, p.z) + .025f;if (p.y > 0.f)shed.push_back({ p,glm::vec3(std::cos(a) * .35f,.07f,std::sin(a) * .35f),1.4f }); }
+            }
+            h = glm::clamp(h, 0.f, 1.f);
+            if (villageSurfaces[i].group == 0) { roof += h;++nr; }
+            else if (villageSurfaces[i].group == 1) { tree += h;++nt; }
+        }
+        roofSnow = nr ? roof / nr * .38f : 0.f;treeSnow = nt ? tree / nt : 0.f;
+    }
     bool snowMeshDirty = true;
     GLuint flakeProgram = 0;
     float liftBudget = 0.0f;
@@ -256,7 +399,7 @@ namespace {
     void growVisibleSnow(float dt) {
         for (int z = 0; z < Grid; ++z) for (int x = 0; x < Grid; ++x) {
             float wx = x * Cell - FloorHalf, wz = z * Cell - FloorHalf;
-            if (wx * wx + wz * wz > 4.55f * 4.55f || (std::abs(wx + .8f) < .95f && std::abs(wz) < .85f)) continue;
+            if (wx * wx + wz * wz > 4.55f * 4.55f || groundBlocked(wx, wz)) continue;
             float mound = .5f + .5f * std::sin(wx * 2.4f) * std::cos(wz * 2.1f);
             float cap = .08f + .30f * mound * mound;
             float& h = heights[z][x];
@@ -275,9 +418,7 @@ namespace {
             float& h = heights[z][x];if (h <= 0.f)continue;
             float wx = x * Cell - FloorHalf, wz = z * Cell - FloorHalf;
             float heat = 0.f;
-            if (state.houseLight && wz > .77f) {
-                for (float lx : {-1.28f, -.3f}) { float dx = wx - lx, dz = wz - .77f;heat += std::exp(-1.7f * (dx * dx + dz * dz)); }
-            }
+            if (state.houseLight) for (int i = 0;i < 6;++i) { float a = 6.2831853f * i / 6.f;float r = (Village::HomeRadius - .8f) * VillageScale;float dx = wx - std::sin(a) * r, dz = wz - std::cos(a) * r;heat += std::exp(-8.f * (dx * dx + dz * dz)); }
             h = glm::max(0.f, h - dt * (rate + .0017f * heat * (state.snowEnabled ? .22f : 1.f)));changed = true;
         }
         roofSnow = glm::max(0.f, roofSnow - dt * (rate + .0003f * float(state.houseLight)));
@@ -298,7 +439,7 @@ namespace {
         if (titleTimer < .25f) return;
         titleTimer = 0.f;
         if (auto* w = glfwGetCurrentContext()) {
-            std::string title = "SnowDome | SNOW V23 | N: ";
+            std::string title = "SnowDome | SNOW V37 | N: ";
             title += state.snowEnabled ? "ON" : "OFF";
             title += enabled ? " | G: ON" : " | G: OFF";
             title += " | Roof: " + std::to_string(int(100 * roofSnow / VisibleRoofDepth)) + "%";
@@ -310,14 +451,14 @@ namespace {
     int gridIndex(float x) { return glm::clamp(int(std::floor((x + FloorHalf) / Cell + .5f)), 0, Grid - 1); }
     float groundHeight(float x, float z) { return heights[gridIndex(z)][gridIndex(x)]; }
     void deposit(float x, float z, float amount = 1.f) {
-        if (std::abs(x + .8f) < .85f && std::abs(z) < .725f) return;
+        if (groundBlocked(x, z)) return;
         int ix = gridIndex(x), iz = gridIndex(z);
         for (int j = -5;j <= 5;++j) for (int i = -5;i <= 5;++i) {
             int a = ix + i, b = iz + j;
             if (a < 0 || a >= Grid || b < 0 || b >= Grid) continue;
             float wx = a * Cell - FloorHalf, wz = b * Cell - FloorHalf;
             if (wx * wx + wz * wz > FloorHalf * FloorHalf) continue;
-            if (std::abs(wx + .8f) < .85f && std::abs(wz) < .725f) continue;
+            if (groundBlocked(wx, wz)) continue;
             heights[b][a] = glm::min(VisibleMaxDepth, heights[b][a] + .003f * DepositScale * amount * std::exp(-.13f * (i * i + j * j)));
         }
         snowMeshDirty = true;
@@ -330,34 +471,7 @@ namespace {
     }
 
     void updateShed(float dt) {
-        // No automatic avalanche or large clumps. Only fine flakes detach when shaken.
-        if (roofSnow > .19f) iceGrowth = glm::min(1.f, iceGrowth + dt * .045f);
-        if (shakeStrength > .3f && rightWasDown) iceGrowth = glm::max(0.f, iceGrowth - dt * .7f);
-        if (rightWasDown && shakeStrength > .18f && (roofSnow > .001f || treeSnow > .001f)) {
-            shedBudget += dt * 18.f * shakeStrength;
-            while (shedBudget >= 1.f && shed.size() < ShedMax) {
-                shedBudget -= 1.f;
-                bool tree = treeSnow > .001f && (roofSnow <= .001f || randomFloat(0.f, 1.f) < .5f);
-                float a = randomFloat(0.f, 6.2831853f), r = randomFloat(.65f, .96f);
-                float x, z, y;
-                if (tree) {
-                    int k = glm::min(2, int(randomFloat(0.f, 3.f)));
-                    x = TreeX + TreeR[k] * r * std::cos(a); z = TreeZ + TreeR[k] * r * std::sin(a);
-                    y = TreeY[k] + TreeH[k] * (.5f - r) + .04f;
-                    treeSnow = glm::max(0.f, treeSnow - .006f);
-                }
-                else {
-                    float thickness = glm::max(0.f, roofSnow - .16f) * VisibleRoofDepth / (VisibleRoofDepth - .16f);
-                    x = -.8f + (1.35f + thickness * .65f) * r * std::cos(a);
-                    z = (1.3f + thickness * .65f) * r * std::sin(a);
-                    y = roofHeight(x, z) + .04f;
-                    roofSnow = glm::max(0.f, roofSnow - .003f);
-                }
-                if (y > 0.f) shed.push_back({ glm::vec3(x,y + .10f,z),glm::vec3(std::cos(a) * randomFloat(.25f,.8f),randomFloat(.05f,.30f),std::sin(a) * randomFloat(.25f,.8f)) + shakeWind * .75f,randomFloat(2.5f,5.0f) });
-            }
-            shedBudget = glm::min(shedBudget, 1.f);
-        }
-        else shedBudget = 0.f;
+        // Fine detached flakes are emitted by updateVillageSnow at the actual objects.
         for (std::size_t i = 0;i < shed.size();) {
             auto& q = shed[i];
             q.v.y += (-.65f - q.v.y) * (1.f - std::exp(-2.f * dt));
@@ -370,84 +484,6 @@ namespace {
             }
             else ++i;
         }
-    }
-
-    GLuint lightVAO = 0, lightVBO = 0;
-    constexpr int GlowRings = 24;
-    constexpr int GlowSegments = 48;
-    constexpr int RingVertices = GlowSegments * 6;
-
-    void initializeHouseLight() {
-        if (lightVAO) return;
-        std::vector<Vertex> vertices;
-        auto add = [&](glm::vec3 p, glm::vec3 n) {
-            vertices.push_back(Vertex{ p, n, glm::vec2(0.0f) });
-            };
-        //    z=0.77    z-fighting .
-        for (float x : {-1.28f, -0.3f}) {
-            const glm::vec3 a(x - .15f, .53f, .772f), b(x + .15f, .53f, .772f);
-            const glm::vec3 c(x + .15f, .83f, .772f), d(x - .15f, .83f, .772f);
-            const glm::vec3 n(0, 0, 1);
-            for (auto p : { a,b,c,a,c,d }) add(p, n);
-        }
-        //   y=-0.045.      .
-        auto point = [](float r, float a) {
-            return glm::vec3(-.79f + 1.25f * r * std::cos(a), -.042f,
-                1.45f + .70f * r * std::sin(a));
-            };
-        for (int i = 0; i < GlowRings; ++i) {
-            float r0 = float(i) / GlowRings, r1 = float(i + 1) / GlowRings;
-            for (int j = 0; j < GlowSegments; ++j) {
-                float a = 6.2831853f * j / GlowSegments, b = 6.2831853f * (j + 1) / GlowSegments;
-                auto p0 = point(r0, a), p1 = point(r0, b), p2 = point(r1, b), p3 = point(r1, a);
-                for (auto p : { p0,p1,p2,p0,p2,p3 }) add(p, glm::vec3(0, 1, 0));
-            }
-        }
-        GLint oldVAO = 0, oldVBO = 0;
-        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldVAO);
-        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &oldVBO);
-        glGenVertexArrays(1, &lightVAO); glGenBuffers(1, &lightVBO);
-        glBindVertexArray(lightVAO); glBindBuffer(GL_ARRAY_BUFFER, lightVBO);
-        glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex), vertices.data(), GL_STATIC_DRAW);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, position)));
-        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, normal)));
-        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, uv)));
-        glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glEnableVertexAttribArray(2);
-        glBindVertexArray(static_cast<GLuint>(oldVAO)); glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(oldVBO));
-    }
-
-    void renderHouseLight(const RenderContext& ctx, const SceneState& state) {
-        if (!ctx.program || !lightVAO) return;
-        GLint oldProgram = 0, oldVAO = 0;
-        glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
-        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldVAO);
-        const GLint model = glGetUniformLocation(ctx.program, "uModel"), color = glGetUniformLocation(ctx.program, "uColor"),
-            alpha = glGetUniformLocation(ctx.program, "uAlpha"), ambient = glGetUniformLocation(ctx.program, "uAmbient");
-        if (model < 0 || color < 0 || alpha < 0 || ambient < 0) return;
-        GLfloat oldModel[16], oldColor[3], oldAlpha, oldAmbient;
-        glGetUniformfv(ctx.program, model, oldModel); glGetUniformfv(ctx.program, color, oldColor);
-        glGetUniformfv(ctx.program, alpha, &oldAlpha); glGetUniformfv(ctx.program, ambient, &oldAmbient);
-        GLboolean depthWrite; glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWrite);
-        const GLboolean blend = glIsEnabled(GL_BLEND);
-        GLint sr, dr, sa, da, er, ea;
-        glGetIntegerv(GL_BLEND_SRC_RGB, &sr); glGetIntegerv(GL_BLEND_DST_RGB, &dr);
-        glGetIntegerv(GL_BLEND_SRC_ALPHA, &sa); glGetIntegerv(GL_BLEND_DST_ALPHA, &da);
-        glGetIntegerv(GL_BLEND_EQUATION_RGB, &er); glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &ea);
-        glUseProgram(ctx.program); glBindVertexArray(lightVAO);
-        const glm::mat4 identity(1.0f);
-        glUniformMatrix4fv(model, 1, GL_FALSE, glm::value_ptr(identity));
-        //     L   .
-        glDisable(GL_BLEND); glDepthMask(GL_TRUE); glUniform1f(alpha, 1.0f);
-        glUniform1f(ambient, state.houseLight ? 1.0f : .12f);
-        if (state.houseLight) glUniform3f(color, 1.0f, .66f, .22f);
-        else glUniform3f(color, .15f, .23f, .32f);
-        glDrawArrays(GL_TRIANGLES, 0, 12);
-        //          .
-        glDepthMask(depthWrite); glBlendFuncSeparate(sr, dr, sa, da); glBlendEquationSeparate(er, ea);
-        if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
-        glUniformMatrix4fv(model, 1, GL_FALSE, oldModel); glUniform3fv(color, 1, oldColor);
-        glUniform1f(alpha, oldAlpha); glUniform1f(ambient, oldAmbient);
-        glBindVertexArray(static_cast<GLuint>(oldVAO)); glUseProgram(static_cast<GLuint>(oldProgram));
     }
 
     // Module-local textured surfaces: no changes to shared GLSL or Vertex.
@@ -464,14 +500,120 @@ namespace {
         if (!ok) { char log[2048] = {};glGetShaderInfoLog(s, 2048, nullptr, log);std::cerr << log << '\n';glDeleteShader(s);return 0; } return s;
     }
 
+
+    // Filter only the legacy opaque locomotive puffs in the shared program.
+    // No on-disk shared file is modified. The separate steam renderer remains intact.
+    void suppressLegacyTrainPuffs(GLuint program) {
+        static GLuint attempted = 0;
+        if (!program || attempted == program) return;
+        attempted = program;
+        GLint count = 0;
+        glGetProgramiv(program, GL_ATTACHED_SHADERS, &count);
+        if (count != 2) return;
+        GLuint attached[2] = {}, vertex = 0, fragment = 0;
+        GLsizei actual = 0;
+        glGetAttachedShaders(program, 2, &actual, attached);
+        for (int i = 0; i < actual; ++i) {
+            GLint type = 0; glGetShaderiv(attached[i], GL_SHADER_TYPE, &type);
+            if (type == GL_VERTEX_SHADER) vertex = attached[i];
+            if (type == GL_FRAGMENT_SHADER) fragment = attached[i];
+        }
+        if (!vertex || !fragment) return;
+        GLint length = 0; glGetShaderiv(fragment, GL_SHADER_SOURCE_LENGTH, &length);
+        if (length <= 1) return;
+        std::vector<char> buffer(static_cast<std::size_t>(length));
+        GLsizei written = 0; glGetShaderSource(fragment, length, &written, buffer.data());
+        std::string original(buffer.data(), static_cast<std::size_t>(written));
+        std::size_t mainPos = original.find("void main");
+        if (mainPos == std::string::npos || original.find("uniform vec3 uColor") == std::string::npos) return;
+        std::string modified = original;
+        if (modified.find("uniform mat4 uModel") == std::string::npos) {
+            modified.insert(mainPos, "uniform mat4 uModel;\n");
+        }
+        mainPos = modified.find("void main");
+        modified.insert(mainPos, "uniform int vLightCount; uniform vec4 vLightPos[48],vLightDir[48],vLightColor[48]; uniform float villageNight;\n");
+        mainPos = modified.find("void main");
+        std::size_t brace = modified.find('{', mainPos);
+        if (brace == std::string::npos) return;
+        modified.insert(brace + 1, R"GLSL(
+    // Match the old main.cpp sphere draw calls, in either village coordinate system.
+    vec3 puffCenter = uModel[3].xyz;
+    vec3 puffScale = vec3(length(uModel[0].xyz),length(uModel[1].xyz),length(uModel[2].xyz));
+    bool puffColor = distance(uColor,vec3(.80,.86,.88)) < .002;
+    bool roundScale = abs(puffScale.x-puffScale.y)<.001 && abs(puffScale.x-puffScale.z)<.001;
+    bool interiorPuff = puffScale.x>=.139 && puffScale.x<=.321 && puffCenter.y>=1.379 && puffCenter.y<=2.281 && abs(length(puffCenter.xz-vec2(0,-2.2))-13.3)<.08;
+    bool exteriorPuff = puffScale.x>=.0417 && puffScale.x<=.0963 && puffCenter.y>=.4137 && puffCenter.y<=.6843 && abs(length(puffCenter.xz)-3.99)<.024;
+    if(puffColor && roundScale && (interiorPuff || exteriorPuff)) discard;
+)GLSL");
+        // Make the original lamp glass and window meshes emissive, without
+        // replacing their frames or changing any shared source files.
+        std::size_t outputPos = modified.find("FragColor=", brace);
+        if (outputPos == std::string::npos) outputPos = modified.find("FragColor =", brace);
+        if (outputPos != std::string::npos) {
+            modified.insert(outputPos, R"GLSL(
+    // Keep directional daylight and local lamps separate. Local lamps obey N.L.
+    if(uAlpha > .99){
+        vec3 localLight = vec3(0.0);
+        for(int i=0;i<vLightCount;++i){
+            vec3 delta=vLightPos[i].xyz-vWorldPosition;
+            float r=length(delta), q=r/max(vLightPos[i].w,.001);
+            vec3 Lp=delta/max(r,.001);
+            float cone=vLightDir[i].w<0.0?1.0:smoothstep(vLightDir[i].w,min(.98,vLightDir[i].w+.35),dot(-Lp,vLightDir[i].xyz));
+            float fall=pow(max(0.0,1.0-q),2.0)/(1.0+12.0*q*q);
+            float facing=max(dot(normalize(vWorldNormal),Lp),0.0);
+            localLight+=vLightColor[i].rgb*vLightColor[i].w*cone*fall*facing*mix(.20,1.0,villageNight);
+        }
+        c+=uColor*localLight;
+        c=c/(1.0+.35*max(max(c.r,c.g),c.b));
+    }
+    bool litLantern = distance(uColor,vec3(1.0,.78,.38)) < .002 &&
+        (distance(puffScale,vec3(.22,.26,.22)) < .003 || distance(puffScale,vec3(.066,.078,.066)) < .001);
+    bool litWindow = distance(uColor,vec3(1.0,.72,.30)) < .002 &&
+        (distance(puffScale,vec3(.32,.30,.05)) < .003 || distance(puffScale,vec3(.096,.090,.015)) < .001);
+    if(litLantern || litWindow){
+        float edge = min(min(vUV.x,1.0-vUV.x),min(vUV.y,1.0-vUV.y));
+        float centerGlow = smoothstep(0.0,.25,edge);
+        vec3 emission = mix(vec3(1.0,.65,.22),vec3(1.0,.97,.78),.55+.45*centerGlow);
+        FragColor = vec4(litLantern ? mix(emission,vec3(1.0,1.0,.90),.30) : emission*.90, uAlpha);
+        return;
+    }
+)GLSL");
+        }
+        GLuint replacement = compileSurface(GL_FRAGMENT_SHADER, modified.c_str());
+        GLuint backup = compileSurface(GL_FRAGMENT_SHADER, original.c_str());
+        if (!replacement || !backup) { if (replacement)glDeleteShader(replacement);if (backup)glDeleteShader(backup);return; }
+        // Validate the replacement with the exact attached vertex shader before relinking.
+        GLuint probe = glCreateProgram(); glAttachShader(probe, vertex);glAttachShader(probe, replacement);glLinkProgram(probe);
+        GLint ok = 0;glGetProgramiv(probe, GL_LINK_STATUS, &ok);glDeleteProgram(probe);
+        if (!ok) { glDeleteShader(replacement);glDeleteShader(backup);return; }
+        // Preserve all uniforms used by the current shared scene shader across relinking.
+        struct SavedUniform { const char* name; int size; GLfloat value[16]; };
+        SavedUniform saved[] = { { "uModel",16,{} },{ "uView",16,{} },{ "uProjection",16,{} },{ "uColor",3,{} },{ "uLightDirection",3,{} },{ "uCameraPosition",3,{} },{ "uAmbient",1,{} },{ "uAlpha",1,{} } };
+        for (auto& u : saved) { GLint loc = glGetUniformLocation(program, u.name);if (loc >= 0)glGetUniformfv(program, loc, u.value); }
+        GLint previous = 0;glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
+        glDetachShader(program, fragment);glAttachShader(program, replacement);glLinkProgram(program);glGetProgramiv(program, GL_LINK_STATUS, &ok);
+        if (!ok) { glDetachShader(program, replacement);glAttachShader(program, backup);glLinkProgram(program); }
+        GLint linked = 0;glGetProgramiv(program, GL_LINK_STATUS, &linked);
+        if (linked) { glUseProgram(program);for (auto& u : saved) { GLint loc = glGetUniformLocation(program, u.name);if (loc < 0)continue;if (u.size == 16)glUniformMatrix4fv(loc, 1, GL_FALSE, u.value);else if (u.size == 3)glUniform3fv(loc, 1, u.value);else glUniform1f(loc, u.value[0]); }glUseProgram(static_cast<GLuint>(previous)); }
+        glDeleteShader(replacement);glDeleteShader(backup);
+        std::cerr << (ok ? "[Wonwoo] Legacy train spheres filtered. Steam retained.\n" : "[Wonwoo] Legacy sphere filter failed; original shader restored.\n");
+    }
+
     GLuint transitionProgram = 0, transitionVAO = 0;
     void initializeTransition() {
         const char* vs = R"GLSL(#version 330 core
-void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,1.0,1.0);}
+out vec2 skyUV;
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));skyUV=p;gl_Position=vec4(p*2.0-1.0,1.0,1.0);}
 )GLSL";
         const char* fs = R"GLSL(#version 330 core
-uniform vec4 tint;out vec4 color;
-void main(){color=tint;}
+uniform vec4 tint;
+uniform float skyPass, daylight;
+in vec2 skyUV;out vec4 color;
+void main(){
+    if(skyPass<0.5){color=tint;return;}
+    vec3 winterSky=vec3(.72,.70,.74);
+    color=vec4(mix(tint.rgb,winterSky,daylight),1.0);
+}
 )GLSL";
         GLuint v = compileSurface(GL_VERTEX_SHADER, vs), f = compileSurface(GL_FRAGMENT_SHADER, fs);
         if (!v || !f) { if (v)glDeleteShader(v);if (f)glDeleteShader(f);return; }
@@ -483,9 +625,9 @@ void main(){color=tint;}
         if (!transitionProgram)return;
         float t = nightBlend * nightBlend * (3.f - 2.f * nightBlend);
         // Muted daylight, warm grey twilight, blue hour, then deep night.
-        const glm::vec3 daySky(.42f, .62f, .82f);
-        const glm::vec3 duskSky(.48f, .49f, .52f);
-        const glm::vec3 blueHour(.16f, .23f, .34f);
+        const glm::vec3 daySky(.72f, .70f, .74f);
+        const glm::vec3 duskSky(.29f, .31f, .37f);
+        const glm::vec3 blueHour(.10f, .13f, .25f);
         const glm::vec3 nightSky(.025f, .04f, .1f);
         glm::vec3 sky;
         if (t < .40f) sky = glm::mix(daySky, duskSky, glm::smoothstep(0.f, .40f, t));
@@ -498,7 +640,11 @@ void main(){color=tint;}
         glGetIntegerv(GL_BLEND_SRC_RGB, &sr);glGetIntegerv(GL_BLEND_DST_RGB, &dr);glGetIntegerv(GL_BLEND_SRC_ALPHA, &sa);glGetIntegerv(GL_BLEND_DST_ALPHA, &da);glGetIntegerv(GL_BLEND_EQUATION_RGB, &er);glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &ea);
         glUseProgram(transitionProgram);glBindVertexArray(transitionVAO);glEnable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);
         GLint loc = glGetUniformLocation(transitionProgram, "tint");
+        const GLint skyPassLoc = glGetUniformLocation(transitionProgram, "skyPass");
+        glUniform1f(skyPassLoc, 1.f);
+        glUniform1f(glGetUniformLocation(transitionProgram, "daylight"), 1.f - glm::smoothstep(0.f, .65f, t));
         glDepthFunc(GL_EQUAL);glUniform4f(loc, sky.r, sky.g, sky.b, 1.f);glDrawArrays(GL_TRIANGLES, 0, 3);
+        glUniform1f(skyPassLoc, 0.f);
         // Approximate correction of already-rendered shared objects during the transition.
         glDepthFunc(GL_GREATER);glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         if (state.night) {
@@ -624,6 +770,7 @@ void main(){vec4 w=model*vec4(p,1);world=w.xyz;N=mat3(transpose(inverse(model)))
         const char* fs = R"GLSL(#version 330 core
 
 in vec3 world,N; in vec2 texUV; in float trailAmount; out vec4 color;
+uniform int vLightCount; uniform vec4 vLightPos[48],vLightDir[48],vLightColor[48];
 uniform sampler2D tex; uniform int lamp, kind; uniform float night; uniform vec3 eye; uniform float depth, roofCover, treeCover;
 uniform vec2 plazaCenter; uniform float plazaRadius;
 void main(){
@@ -667,29 +814,19 @@ void main(){
  base*=1.0-.035*snowMask*(.5+.5*sin(grainP.x)*cos(grainP.z));
  vec3 light=mix(vec3(.40,.43,.46),vec3(.23,.27,.34),night);
  light+=(mix(vec3(.85,.81,.72),vec3(.18,.21,.28),night))*max(dot(normal,normalize(mix(vec3(.4,1,.3),vec3(-.65,1,.45),night))),0.0);
- if(lamp!=0){for(int i=0;i<2;i++){
-  vec3 d=vec3(i==0?-1.28:-.3,.68,.82)-world;
-  float r=length(d);vec3 L=d/max(r,.001);
-  float facing=max(dot(normal,L),0.0);
-  float outward=smoothstep(0.0,.35,world.z-.77);
-  float attenuation=1.0/(1.0+.65*r+1.15*r*r);
-  float beam=smoothstep(.38,.88, dot(-L,normalize(vec3(0.0,-.34,1.0))));
-  light+=vec3(1.0,.58,.22)*facing*outward*attenuation*mix(.48,2.8,night)*(.65+beam*.9);
- }}
- // Soft projected silhouettes on the dynamic snow surface.
- if(kind==2){
-  vec2 p=world.xz; vec2 dir=normalize(mix(vec2(-.4,-.3),vec2(.65,-.45),night));
-  vec2 h=p-vec2(-.8,0)-dir*.65; vec2 tr=p-vec2(1.55,-.5)-dir*1.1;
-  float house=1.0-smoothstep(.55,1.15,length(h/vec2(1.25,.85)));
-  float tree=1.0-smoothstep(.25,.85,length(vec2(dot(tr,dir)*.52,dot(tr,vec2(-dir.y,dir.x)))));
-  light*=1.0-max(house,tree)*mix(.33,.17,night);
+ for(int i=0;i<vLightCount;++i){
+  vec3 d=vLightPos[i].xyz-world;float r=length(d),range=vLightPos[i].w;vec3 L=d/max(r,.001);
+  float cone=vLightDir[i].w<0.0?1.0:smoothstep(vLightDir[i].w,min(.99,vLightDir[i].w+.18),dot(-L,vLightDir[i].xyz));
+  float q=r/max(range,.001);float fall=pow(max(0.0,1.0-q),2.0)/(1.0+12.0*q*q);float facing=max(dot(normal,L),0.0);
+  light+=vLightColor[i].rgb*vLightColor[i].w*cone*fall*facing*mix(.20,1.0,night);
  }
  vec3 cell=floor(world*48.0);
  float seed=fract(sin(dot(cell,vec3(12.9898,78.233,37.719)))*43758.5453);
  vec3 V=normalize(eye-world), H=normalize(V+normalize(mix(vec3(.4,1,.3),vec3(-.65,1,.45),night)));
  vec3 crystal=normalize(normal+.45*vec3(sin(seed*91.0),cos(seed*57.0),sin(seed*123.0)));
  float glint=step(.965,seed)*pow(max(dot(crystal,H),0.0),48.0)*snowMask;
- color=vec4(base*light+vec3(.85,.93,1.0)*glint*mix(.65,.25,night),1);
+ vec3 lit=base*light+vec3(.85,.93,1.0)*glint*mix(.65,.25,night);
+ color=vec4(lit/(1.0+.35*max(max(lit.r,lit.g),lit.b)),1);
 
  
 }
@@ -707,15 +844,15 @@ void main(){
             const float angle = 6.2831853f * segment / AngularSteps;
             const float radius = .5f * ring / RadialSteps;
             const float x = radius * std::cos(angle), z = radius * std::sin(angle);
-            return Vertex{{x,0,z},{0,1,0},{x+.5f,z+.5f}};
-        };
-        const Vertex diskCenter{{0,0,0},{0,1,0},{.5f,.5f}};
-        for (int i=0;i<AngularSteps;++i)
-            meshes[2].insert(meshes[2].end(), {diskCenter,groundPoint(1,i+1),groundPoint(1,i)});
-        for (int ring=1;ring<RadialSteps;++ring) for (int i=0;i<AngularSteps;++i) {
-            const Vertex a=groundPoint(ring,i), b=groundPoint(ring,i+1);
-            const Vertex c=groundPoint(ring+1,i+1), d=groundPoint(ring+1,i);
-            meshes[2].insert(meshes[2].end(), {a,b,c,a,c,d});
+            return Vertex{ { x,0,z },{ 0,1,0 },{ x + .5f,z + .5f } };
+            };
+        const Vertex diskCenter{ { 0,0,0 },{ 0,1,0 },{ .5f,.5f } };
+        for (int i = 0;i < AngularSteps;++i)
+            meshes[2].insert(meshes[2].end(), { diskCenter,groundPoint(1,i + 1),groundPoint(1,i) });
+        for (int ring = 1;ring < RadialSteps;++ring) for (int i = 0;i < AngularSteps;++i) {
+            const Vertex a = groundPoint(ring, i), b = groundPoint(ring, i + 1);
+            const Vertex c = groundPoint(ring + 1, i + 1), d = groundPoint(ring + 1, i);
+            meshes[2].insert(meshes[2].end(), { a,b,c,a,c,d });
         }
         groundVertices = meshes[2];
         glGenVertexArrays(3, surfaceVAO);glGenBuffers(3, surfaceVBO);glGenTextures(3, surfaceTex);
@@ -769,9 +906,11 @@ void main(){
         if (flakeProgram) return;
         const char* vs = R"GLSL(#version 330 core
 layout(location=0) in vec3 p; layout(location=2) in vec2 data;
+uniform int vLightCount; uniform vec4 vLightPos[48],vLightDir[48],vLightColor[48];
 uniform mat4 view,projection; uniform int lamp;uniform float night;out float angle; out float opacity;out float warmth;
-void main(){vec4 q=view*vec4(p,1);gl_Position=projection*q;gl_PointSize=clamp(data.x*48.0/max(1.2,-q.z),2.2,11.5);angle=data.y;opacity=.84;
- warmth=0.0;if(lamp!=0){for(int i=0;i<2;i++){vec3 d=p-vec3(i==0?-1.28:-.3,.68,.82);float r=length(d);float cone=smoothstep(.38,.88,dot(d/max(r,.001),normalize(vec3(0.0,-.34,1.0))));warmth+=cone*exp(-1.25*r*r)*mix(.17,.83,night);}}warmth=clamp(warmth,0.0,.85);}
+void main(){vec4 q=view*vec4(p,1);gl_Position=projection*q;gl_PointSize=clamp(data.x*55.2/max(1.2,-q.z),2.5,13.2);angle=data.y;opacity=.84;
+ warmth=0.0;for(int i=0;i<vLightCount;++i){vec3 d=p-vLightPos[i].xyz;float r=length(d);float cone=vLightDir[i].w<0.0?1.0:smoothstep(vLightDir[i].w,min(.99,vLightDir[i].w+.18),dot(d/max(r,.001),vLightDir[i].xyz));float fall=1.0-smoothstep(0.0,vLightPos[i].w,r);warmth+=cone*fall*fall*vLightColor[i].w*mix(.13,.56,night);}warmth=clamp(warmth,0.0,.85);}
+
 )GLSL";
         const char* fs = R"GLSL(#version 330 core
 in float angle; in float opacity;in float warmth; out vec4 color;
@@ -800,6 +939,7 @@ void main(){
         glUseProgram(surfaceProgram);auto loc = [](const char* n) {return glGetUniformLocation(surfaceProgram, n);};
 
         glUniformMatrix4fv(loc("view"), 1, GL_FALSE, glm::value_ptr(*ctx.view));glUniformMatrix4fv(loc("projection"), 1, GL_FALSE, glm::value_ptr(*ctx.projection));glUniform1i(loc("tex"), 0);glUniform1f(loc("night"), nightBlend * nightBlend * (3.f - 2.f * nightBlend));glUniform3fv(loc("eye"), 1, glm::value_ptr(ctx.cameraPosition));glUniform1i(loc("lamp"), state.houseLight);glUniform1f(loc("depth"), snowDepth);
+        uploadVillageLights(surfaceProgram, state);
         glUniform1f(loc("roofCover"), glm::clamp(roofSnow / VisibleRoofDepth, 0.f, 1.f));
         glUniform2f(loc("plazaCenter"),0.0f,state.firstPerson?Village::PlazaCenterZ:0.0f);
         glUniform1f(loc("plazaRadius"),6.18f*(state.firstPerson?1.0f:Village::ExteriorScale));
@@ -811,8 +951,9 @@ void main(){
         std::vector<float> trailGrid(side * side);
         for (int z = 0; z < side; ++z) for (int x = 0; x < side; ++x) {
             const glm::vec2 point(-groundWidth * .5f + x * cell, -groundWidth * .5f + z * cell);
-            const float accumulated = std::abs(point.x) <= FloorHalf && std::abs(point.y) <= FloorHalf
-                ? groundHeight(point.x, point.y) : 0.0f;
+            const glm::vec2 canonical = state.firstPerson ? glm::vec2(point.x, point.y - Village::PlazaCenterZ) * VillageScale : point;
+            const float accumulated = glm::length(canonical) <= FloorHalf && !groundBlocked(canonical.x, canonical.y)
+                ? groundHeight(canonical.x, canonical.y) * (state.firstPerson ? 1.f / VillageScale : 1.f) : 0.f;
             heights[z * side + x] = Harim::snowIndentation(point, snowDepth) - accumulated;
             trailGrid[z * side + x] = Harim::snowTrailAmount(point);
         }
@@ -820,12 +961,12 @@ void main(){
         for (auto& vertex : groundVertices) {
             const int x = glm::clamp(int(vertex.uv.x * GroundGrid + .5f), 0, GroundGrid);
             const int z = glm::clamp(int(vertex.uv.y * GroundGrid + .5f), 0, GroundGrid);
-            const int xl = glm::max(0, x-1), xr = glm::min(GroundGrid, x+1);
-            const int zl = glm::max(0, z-1), zr = glm::min(GroundGrid, z+1);
-            const float dx = (heights[z * side + xr] - heights[z * side + xl]) / ((xr-xl) * cell);
-            const float dz = (heights[zr * side + x] - heights[zl * side + x]) / ((zr-zl) * cell);
+            const int xl = glm::max(0, x - 1), xr = glm::min(GroundGrid, x + 1);
+            const int zl = glm::max(0, z - 1), zr = glm::min(GroundGrid, z + 1);
+            const float dx = (heights[z * side + xr] - heights[z * side + xl]) / ((xr - xl) * cell);
+            const float dz = (heights[zr * side + x] - heights[zl * side + x]) / ((zr - zl) * cell);
             vertex.position.y = -heights[z * side + x];
-            vertex.normal = glm::normalize(glm::vec3(dx * groundWidth, 1.0f, dz * groundWidth));
+            vertex.normal = glm::normalize(glm::vec3(dx, 1.0f, dz));
         }
         for (size_t i = 0; i < groundVertices.size(); ++i) {
             const int x = glm::clamp(int(groundVertices[i].uv.x * GroundGrid + .5f), 0, GroundGrid);
@@ -866,7 +1007,13 @@ void main(){
             float core=1.0-smoothstep(.08,.62,r);
             float ray=exp(-12.0*min(abs(p.x),abs(p.y)))*(1.0-smoothstep(.15,1.0,r));
             a*=max(core,.65*ray);
-        }else a*=1.0-smoothstep(.15,1.0,r);
+        }else if(sprite==2){
+            float ang=atan(p.y,p.x);
+            float edge=.78+.12*sin(ang*3.0+alpha*17.0)+.08*cos(ang*5.0-alpha*23.0);
+            float cloud=exp(-3.4*r*r/(edge*edge))*(1.0-smoothstep(.65,1.0,r));
+            float wisps=.78+.14*sin(p.x*9.0+p.y*7.0+alpha*31.0)+.08*cos(p.y*15.0-p.x*6.0);
+            a*=cloud*wisps; c*=.94+.06*(1.0-smoothstep(-.6,.8,p.y));
+        }else a*=exp(-5.5*r*r)*(1.0-smoothstep(.65,1.0,r));
     }
     if(a<.005)discard;color=vec4(c,a);
 }
@@ -884,15 +1031,45 @@ void main(){
     }
     void renderDecor(const RenderContext& ctx, const SceneState& state) {
         if (!decorProgram || !ctx.view || !ctx.projection)return;
-        std::vector<Vertex> solid, translucent, sky, smoke;
+        std::vector<Vertex> solid, translucent, sky, smoke, glow;
         auto add = [](std::vector<Vertex>& out, glm::vec3 p, glm::vec3 c, float a, float size = 1.f) {out.push_back(Vertex{ p,c,glm::vec2(size,a) });};
-        // A small brick chimney added locally; the base has no chimney.
-        static const auto box = Geometry::makeBox();
-        for (const auto& v : box) { glm::vec3 c = glm::vec3(.32f, .20f, .15f) * (.65f + .35f * glm::max(0.f, v.normal.y));c *= 1.f - .43f * nightBlend;add(solid, glm::vec3(-1.12f, 1.84f, .15f) + v.position * glm::vec3(.24f, .66f, .24f), c, 1.f); }
-        // Tapered icicles along the eaves, with varying lengths.
-        for (int i = 0;i < 19;++i) {
-            float a = float(i) * 6.2831853f / 19.f;float x = -.8f + 1.25f * std::cos(a), z = 1.20f * std::sin(a);float y = roofHeight(x, z);if (y < .1f)continue;float len = iceGrowth * (.09f + .22f * (.5f + .5f * std::sin(i * 7.13f)));if (len < .01f)continue;
-            for (int j = 0;j < 7;++j) { float b = j * 6.2831853f / 7.f, c = (j + 1) * 6.2831853f / 7.f;glm::vec3 col = glm::mix(glm::vec3(.67f, .86f, .95f), glm::vec3(.35f, .51f, .68f), nightBlend);add(translucent, { x + .025f * std::cos(b),y,z + .025f * std::sin(b) }, col, .72f);add(translucent, { x + .025f * std::cos(c),y,z + .025f * std::sin(c) }, col, .72f);add(translucent, { x,y - len,z }, col, .65f); }
+        // Snow caps follow the actual cone/box meshes in current main.cpp.
+        const float worldScale = state.firstPerson ? 1.f / VillageScale : 1.f;
+        auto emit = [&](glm::vec3 p, glm::vec3 c) {add(solid, snowToViewWorld(p, state.firstPerson), c, 1.f);};
+        for (std::size_t i = 0;i < villageSurfaces.size();++i) {
+            const auto& o = villageSurfaces[i];float h = surfaceSnow[i];if (h < .005f)continue;
+            const glm::vec3 white = glm::mix(glm::vec3(.96f, .98f, 1.f), glm::vec3(.49f, .59f, .72f), nightBlend);
+            auto world = [&](glm::vec3 p) {float c = std::cos(o.yaw), q = std::sin(o.yaw);return o.center + glm::vec3(c * p.x + q * p.z, p.y, -q * p.x + c * p.z);};
+            if (o.cone) {
+                constexpr int segments = 40;constexpr int rings = 6;
+                auto point = [&](int j, int k) {float a = 6.2831853f * j / segments;
+                float cover = glm::clamp(h * (o.group == 1 ? .78f : .98f) + h * .11f * std::sin(a * 5.f + float(i)) + h * .05f * std::cos(a * 9.f), .008f, .99f);
+                float r = cover * k / rings;float thickness = .003f + .038f * h * (1.f - r);
+                return world({ std::cos(a) * o.scale.x * r,o.scale.y * (.5f - r) + thickness,std::sin(a) * o.scale.z * r });};
+                for (int j = 0;j < segments;++j)for (int k = 0;k < rings;++k) {
+                    auto a = point(j, k), b = point(j + 1, k), c = point(j + 1, k + 1), d = point(j, k + 1);
+                    glm::vec3 col = white * (.92f + .08f * std::sin(j * .157f + 1.f));for (auto p : { a,b,c,a,c,d })emit(p, col);
+                }
+            }
+            else {
+                const float x = o.scale.x * .5f * std::sqrt(h), z = o.scale.z * .5f * std::sqrt(h), y = o.scale.y * .5f + .003f + .025f * h;
+                glm::vec3 a = world({ -x,y,-z }), b = world({ -x,y,z }), c = world({ x,y,z }), d = world({ x,y,-z });for (auto p : { a,b,c,a,c,d })emit(p, white);
+            }
+        }
+        // Small icicles follow the six actual cabin eaves instead of the old single house.
+        for (std::size_t i = 0;i < villageSurfaces.size();++i) {
+            const auto& o = villageSurfaces[i];if (o.group != 0 || surfaceSnow[i] < .55f)continue;
+            for (int j = 0;j < 9;++j) {
+                float a = j * 6.2831853f / 9.f;float c = std::cos(o.yaw), q = std::sin(o.yaw);
+                float x = .95f * o.scale.x * std::cos(a), z = .95f * o.scale.z * std::sin(a);
+                glm::vec3 root = o.center + glm::vec3(c * x + q * z, -o.scale.y * .45f, -q * x + c * z);
+                float len = (surfaceSnow[i] - .55f) * (.065f + .045f * std::sin(j * 7.1f));
+                glm::vec3 col = glm::mix(glm::vec3(.78f, .91f, .98f), glm::vec3(.43f, .58f, .76f), nightBlend);
+                for (int k = 0;k < 6;++k) {
+                    float b = k * 6.2831853f / 6.f, d = (k + 1) * 6.2831853f / 6.f;
+                    for (auto p : { root + glm::vec3(.008f * std::cos(b),0,.008f * std::sin(b)),root + glm::vec3(.008f * std::cos(d),0,.008f * std::sin(d)),root - glm::vec3(0,len,0) })add(translucent, snowToViewWorld(p, state.firstPerson), col, .72f);
+                }
+            }
         }
         // Stars on the world-space sky dome.
         if (nightBlend > .05f) {
@@ -907,7 +1084,85 @@ void main(){
             }
 
         }
-        if (state.houseLight) { for (int i = 0;i < 24;++i) { float t = std::fmod(state.timeSeconds * .36f + float(i) / 24.f, 1.f);float x = -1.12f + .27f * t * std::sin(t * 8.f + state.timeSeconds * .8f) + shakeDirection * shakeStrength * t * .55f + ambientWind(state.timeSeconds).x * t * 2.f;float z = .15f + .18f * t * std::cos(t * 6.f + state.timeSeconds * .6f) + ambientWind(state.timeSeconds).z * t * 2.f;add(smoke, { x,2.19f + t * 1.45f,z }, glm::mix(glm::mix(glm::vec3(.76f, .78f, .80f), glm::vec3(.49f, .55f, .63f), nightBlend), glm::vec3(.80f, .66f, .49f), .15f * nightBlend * (1.f - t)), .24f * (1.f - t) * glm::smoothstep(0.f, .08f, t), 90.f + 230.f * t); } }
+        // Solid five-point stars: a faceted double-sided mesh, not a round sprite.
+        auto starMesh = [&](glm::vec3 center, float radius, float yaw) {
+            const glm::vec3 horizontal(std::cos(yaw), 0.f, -std::sin(yaw));
+            const glm::vec3 normal(std::sin(yaw), 0.f, std::cos(yaw));
+            const glm::vec3 vertical(0.f, 1.f, 0.f);
+            auto push = [&](glm::vec3 p, glm::vec3 col) {emit(villageToSnow(p), col);};
+            glm::vec3 points[10];
+            for (int j = 0;j < 10;++j) { float a = 1.5707963f + j * 3.1415926f / 5.f;float r = radius * (j % 2 ? .46f : 1.f);points[j] = center + horizontal * (std::cos(a) * r) + vertical * (std::sin(a) * r); }
+            const float light = state.houseLight ? glm::mix(.85f, 1.f, nightBlend) : glm::mix(.75f, .38f, nightBlend);
+            for (float side : {-1.f, 1.f})for (int j = 0;j < 10;++j) {
+                glm::vec3 c = glm::vec3(1.f, .64f + .19f * float(j % 2), .16f + .10f * float(j % 2)) * light;
+                push(center + normal * (side * radius * .18f), c);push(points[j], c);push(points[(j + 1) % 10], c);
+            }
+            };
+        const glm::vec3 topper(0.f, 6.55f, Village::PlazaCenterZ);
+        starMesh(topper, .43f, 0.f);starMesh(topper, .43f, 1.5707963f);
+        for (int i = 0;i < 6;++i) { float a = i * 2.399963f;starMesh(treeStarPosition(i), .16f, -a + 1.5707963f); }
+        // Emissive fixtures and door panels, at the current village positions.
+        auto fixture = [&](glm::vec3 p, glm::vec3 color, float alpha, float size) {add(glow, snowToViewWorld(villageToSnow(p), state.firstPerson), color, alpha, size * VillageScale * worldScale);};
+        if (state.houseLight) {
+            float strength = glm::mix(.35f, 1.f, nightBlend);
+            auto lights = villageLights(state);
+            for (std::size_t i = 0;i < lights.size();++i) {
+                if ((i >= 2 && i < 8) || i >= 29)continue; // doors and windows use their own emissive surfaces
+                auto& l = lights[i];float size = i < 2 ? 155.f : (i == 22 ? 185.f : (i > 22 ? 70.f : 170.f));
+                add(glow, glm::vec3(l.posRadius), glm::vec3(l.colorPower), (i >= 8 && i < 22 ? .64f : .48f) * strength, size * .76f * VillageScale * worldScale);
+            }
+            for (int i = 0;i < 6;++i) {
+                float a = 6.2831853f * i / 6.f;glm::vec3 inward(-std::sin(a), 0, -std::cos(a)), right(-std::cos(a), 0, std::sin(a));
+                glm::vec3 center(std::sin(a) * Village::HomeRadius, .22f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius);center += inward * .751f;
+                glm::vec3 p0 = center - right * .145f - glm::vec3(0, .21f, 0), p1 = center + right * .145f - glm::vec3(0, .21f, 0), p2 = center + right * .145f + glm::vec3(0, .24f, 0), p3 = center - right * .145f + glm::vec3(0, .24f, 0);
+                for (auto p : { p0,p1,p2,p0,p2,p3 })add(translucent, snowToViewWorld(villageToSnow(p), state.firstPerson), { 1.f,.66f,.25f }, .75f * strength);
+            }
+            // Small warm halos just in front of the glass, leaving mullions visible.
+            for (int i = 0;i < 6;++i) {
+                float a = 6.2831853f * i / 6.f;
+                glm::vec3 inward(-std::sin(a), 0, -std::cos(a)), right(-std::cos(a), 0, std::sin(a));
+                glm::vec3 center(std::sin(a) * Village::HomeRadius, .70f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius);
+                for (float side : {-.51f, .51f}) fixture(center + inward * .80f + right * side, { 1.f,.73f,.36f }, .22f * strength, 105.f);
+            }
+            for (int i = 0;i < 36;++i) { float t = float(i) / 35.f, a = t * 12.f * 3.1415926f, r = 2.05f * (1.f - .68f * t);glm::vec3 c = i % 3 == 0 ? glm::vec3(1.f, .82f, .38f) : i % 3 == 1 ? glm::vec3(.35f, .78f, 1.f) : glm::vec3(1.f, .42f, .28f);fixture({ std::cos(a) * r,.62f + t * 5.9f,Village::PlazaCenterZ + std::sin(a) * r }, c, strength * (.53f + .12f * std::sin(state.timeSeconds * 1.2f + i)), 82.f); }
+        }
+        // Locomotive exhaust: puffs originate at the moving stack at emission time,
+        // then remain in world space and trail behind the engine as they expand.
+        for (int i = 0;i < 80;++i) {
+            float age = std::fmod(state.timeSeconds + float(i) * (3.91f / 80.f), 3.91f);
+            float born = state.timeSeconds - age;if (born < 0.f)continue;
+            float angle = born * Village::TrainAngularSpeed;
+            float beat = .72f + .28f * std::cos(born * 13.f);
+            glm::vec3 p(std::sin(angle) * Village::TrainRadius + .45f * std::cos(angle), 1.34f, Village::PlazaCenterZ + std::cos(angle) * Village::TrainRadius - .45f * std::sin(angle));
+            glm::vec3 breeze = ambientWind(born);
+            p += glm::vec3(breeze.x * age * .85f + std::sin(i * 2.399f) * age * .075f,
+                .43f * age + .18f * (1.f - std::exp(-age * 4.f)), breeze.z * age * .85f + std::cos(i * 2.399f) * age * .075f);
+            float fade = (1.f - glm::smoothstep(1.9f, 3.91f, age)) * glm::smoothstep(0.f, .10f, age);
+            glm::vec3 col = glm::mix(glm::vec3(.55f, .57f, .59f), glm::vec3(.83f, .85f, .87f), glm::smoothstep(0.f, 2.f, age));col *= 1.f - .32f * nightBlend;
+            float size = (160.f + age * 220.f) * beat * VillageScale * worldScale;
+            add(smoke, snowToViewWorld(villageToSnow(p), state.firstPerson), col, .48f * fade * beat, size);
+        }
+        // Six independent cabin chimney plumes. Same transparent smoke shader as train.
+        for (int cabin = 0;cabin < 6;++cabin) {
+            const float a = 6.2831853f * cabin / 6.f, yaw = a + 3.1415926f;
+            const float c = std::cos(yaw), sn = std::sin(yaw);
+            const glm::vec3 stack(std::sin(a) * Village::HomeRadius + c * (-.54f) + sn * (-.20f),
+                1.51f, Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius - sn * (-.54f) + c * (-.20f));
+            for (int j = 0;j < 36;++j) {
+                const float age = std::fmod(state.timeSeconds + float(j) * 4.8f / 36.f + cabin * .73f, 4.8f);
+                const float born = state.timeSeconds - age;if (born < 0.f)continue;
+                const float phase = j * 2.399963f + cabin * 1.71f;
+                const glm::vec3 wind = ambientWind(born);
+                glm::vec3 p = stack + glm::vec3(wind.x * age * .80f + std::sin(phase) * age * .045f,
+                    age * .36f + .09f * (1.f - std::exp(-age * 5.f)), wind.z * age * .80f + std::cos(phase) * age * .045f);
+                const float fade = glm::smoothstep(0.f, .16f, age) * (1.f - glm::smoothstep(2.4f, 4.8f, age));
+                glm::vec3 col = glm::mix(glm::vec3(.58f, .60f, .63f), glm::vec3(.83f, .85f, .87f), glm::smoothstep(0.f, 2.f, age));
+                col *= 1.f - .32f * nightBlend;
+                const float size = (105.f + age * 135.f) * VillageScale * worldScale;
+                add(smoke, snowToViewWorld(villageToSnow(p), state.firstPerson), col, .36f * fade, size);
+            }
+        }
+        std::sort(smoke.begin(), smoke.end(), [&](const Vertex& a, const Vertex& b) {return glm::length(a.position - ctx.cameraPosition) > glm::length(b.position - ctx.cameraPosition);});
         GLint prog, vao, vbo, sr, dr, sa, da, er, ea; GLboolean write;
         glGetIntegerv(GL_CURRENT_PROGRAM, &prog);glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &vbo);glGetBooleanv(GL_DEPTH_WRITEMASK, &write);
         glGetIntegerv(GL_BLEND_SRC_RGB, &sr);glGetIntegerv(GL_BLEND_DST_RGB, &dr);glGetIntegerv(GL_BLEND_SRC_ALPHA, &sa);glGetIntegerv(GL_BLEND_DST_ALPHA, &da);glGetIntegerv(GL_BLEND_EQUATION_RGB, &er);glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &ea);
@@ -915,8 +1170,9 @@ void main(){
         glUseProgram(decorProgram);glBindVertexArray(decorVAO);glBindBuffer(GL_ARRAY_BUFFER, decorVBO);glDisable(GL_CULL_FACE);glEnable(GL_PROGRAM_POINT_SIZE);
         glUniformMatrix4fv(glGetUniformLocation(decorProgram, "view"), 1, GL_FALSE, glm::value_ptr(*ctx.view));glUniformMatrix4fv(glGetUniformLocation(decorProgram, "projection"), 1, GL_FALSE, glm::value_ptr(*ctx.projection));
         auto draw = [&](const std::vector<Vertex>& v, GLenum mode, int sprite) {if (v.empty())return;glUniform1i(glGetUniformLocation(decorProgram, "sprite"), sprite);glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(Vertex), v.data(), GL_DYNAMIC_DRAW);glDrawArrays(mode, 0, static_cast<GLsizei>(v.size()));};
-        glDisable(GL_BLEND);glDepthMask(GL_TRUE);
-        glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);draw(sky, GL_POINTS, 3);
+        glDisable(GL_BLEND);glDepthMask(GL_TRUE);draw(solid, GL_TRIANGLES, 0);
+        glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);draw(sky, GL_POINTS, 3);draw(translucent, GL_TRIANGLES, 0);draw(smoke, GL_POINTS, 2);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);draw(glow, GL_POINTS, 1);
         glDepthMask(write);glBlendFuncSeparate(sr, dr, sa, da);glBlendEquationSeparate(er, ea);if (!blend)glDisable(GL_BLEND);if (cull)glEnable(GL_CULL_FACE);if (!point)glDisable(GL_PROGRAM_POINT_SIZE);glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER, vbo);glUseProgram(prog);
     }
 
@@ -927,11 +1183,11 @@ void main(){
         particles.resize(SnowCount);
         snowVertices.resize(SnowCount);
         shed.clear();shedBudget = 0.f;
-        snowWakeBudget=snowTurbulence=snowSwirl=snowUpdraft=0.0f;
+        snowWakeBudget = snowTurbulence = snowSwirl = snowUpdraft = 0.0f;
         for (auto& p : particles) {
             p = initialParticle();
-            p.position.y=glm::max(GroundY,FloorY+groundHeight(p.position.x,p.position.z)+.02f);
-            p.settled=true;
+            p.position.y = glm::max(GroundY, FloorY + groundHeight(p.position.x, p.position.z) + .02f);
+            p.settled = true;
         }
     }
 }
@@ -941,8 +1197,7 @@ namespace Wonwoo {
 
     void initialize(SceneState& state) {
         updateWindowTitle(state, accumulation, 1.f);
-        std::cout << "[Wonwoo Snow V23] 500 flakes / accumulation ON / F6 preview\n";
-        initializeHouseLight();
+        std::cout << "[Wonwoo Snow V27] 2000 flakes / accumulation ON / F6 preview\n";
         initializeSurfaces();
         initializeFlakes();
         initializeGlass();
@@ -952,6 +1207,7 @@ namespace Wonwoo {
         if (!surfaceProgram || !flakeProgram) {
             std::cerr << "[Snow V5] shader setup failed: surface=" << surfaceProgram << " flakes=" << flakeProgram << std::endl;
         }
+        refreshVillageSurfaces(state.timeSeconds);
         resetParticles();
         if (snowVAO != 0) return;
 
@@ -987,6 +1243,7 @@ namespace Wonwoo {
         const float dt = glm::min(deltaTime, 0.1f);
         nightBlend = glm::clamp(nightBlend + (state.night ? 1.f : -1.f) * deltaTime * .25f, 0.f, 1.f);
         updateShakeInput(deltaTime, dt, !state.firstPerson);
+        updateVillageSnow(state, dt);
         updateShed(dt);
         updateFrost(state, dt);
         meltSnow(state, dt);
@@ -999,56 +1256,58 @@ namespace Wonwoo {
         if (state.snowEnabled) snowWakeBudget = glm::min(snowWakeBudget + dt * 260.0f, float(SnowCount));
         else snowWakeBudget = 0.0f;
         if (snowTurbulence > .35f) {
-            const float erode=(snowTurbulence-.35f)*1.54f;
-            for (auto& row : heights) for (auto& h : row) h=glm::max(0.0f,h-dt*.16f*erode);
-            roofSnow=glm::max(0.0f,roofSnow-dt*.28f*erode);
-            treeSnow=glm::max(0.0f,treeSnow-dt*.24f*erode);
+            const float erode = (snowTurbulence - .35f) * 1.54f;
+            for (auto& row : heights) for (auto& h : row) h = glm::max(0.0f, h - dt * .16f * erode);
+
         }
-        snowDepth=0.0f;
-        for (const auto& row : heights) for(float h : row) snowDepth=glm::max(snowDepth,h);
-        const float t=state.timeSeconds;
+        snowDepth = 0.0f;
+        for (const auto& row : heights) for (float h : row) snowDepth = glm::max(snowDepth, h);
+        const float t = state.timeSeconds;
         for (auto& p : particles) {
-            const float floorY=glm::max(GroundY,FloorY+groundHeight(p.position.x,p.position.z)+.02f);
+            const float floorY = glm::max(GroundY, FloorY + groundHeight(p.position.x, p.position.z) + .02f);
             if (p.settled) {
-                p.position.y=floorY;
-                if (snowTurbulence > p.liftThreshold && randomFloat(0.0f,1.0f)<glm::min(1.0f,dt*(2.2f+7.5f*snowTurbulence))) {
-                    const float r=glm::length(glm::vec2(p.position.x,p.position.z));
-                    const glm::vec2 radial=r>.05f ? glm::vec2(p.position.x,p.position.z)/r : glm::vec2(std::cos(p.phase),std::sin(p.phase));
-                    const glm::vec2 tangent(-radial.y,radial.x);
-                    p.liftHeight=randomFloat(.24f,.94f);
-                    p.drift=glm::vec3(tangent.x*randomFloat(.5f,2.8f),randomFloat(1.4f,5.2f)*p.liftHeight,tangent.y*randomFloat(.5f,2.8f));
-                    p.position.y+=.05f; p.settled=false;
-                } else if (state.snowEnabled && snowWakeBudget>=1.0f) {
-                    snowWakeBudget-=1.0f; respawn(p);
+                p.position.y = floorY;
+                if (snowTurbulence > p.liftThreshold && randomFloat(0.0f, 1.0f) < glm::min(1.0f, dt * (2.2f + 7.5f * snowTurbulence))) {
+                    const float r = glm::length(glm::vec2(p.position.x, p.position.z));
+                    const glm::vec2 radial = r > .05f ? glm::vec2(p.position.x, p.position.z) / r : glm::vec2(std::cos(p.phase), std::sin(p.phase));
+                    const glm::vec2 tangent(-radial.y, radial.x);
+                    p.liftHeight = randomFloat(.24f, .94f);
+                    p.drift = glm::vec3(tangent.x * randomFloat(.5f, 2.8f), randomFloat(1.4f, 5.2f) * p.liftHeight, tangent.y * randomFloat(.5f, 2.8f));
+                    p.position.y += .05f; p.settled = false;
+                }
+                else if (state.snowEnabled && snowWakeBudget >= 1.0f) {
+                    snowWakeBudget -= 1.0f; respawn(p);
                 }
                 continue;
             }
-            const float radialLength=glm::length(glm::vec2(p.position.x,p.position.z));
-            const glm::vec2 radial=radialLength>.04f ? glm::vec2(p.position.x,p.position.z)/radialLength : glm::vec2(std::cos(p.phase),std::sin(p.phase));
-            const glm::vec2 tangent(-radial.y,radial.x);
-            const float swirl= snowSwirl * radialLength * (.55f+.45f*glm::clamp(radialLength/SnowRadius,0.0f,1.0f));
-            const float inward=glm::smoothstep(2.4f,4.6f,radialLength)*(.55f*snowTurbulence+.35f*std::abs(snowSwirl));
-            glm::vec3 target(tangent.x*swirl-radial.x*inward,0.0f,tangent.y*swirl-radial.y*inward);
-            const float heightFade=glm::clamp((SnowRadius*p.liftHeight-p.position.y)/glm::max(SnowRadius*p.liftHeight,.6f),0.0f,1.0f);
-            target.y+=snowUpdraft*1.85f*heightFade;
-            target+=snowTurbulence*glm::vec3(.8f*std::sin(p.phase*1.13f+t*2.5f+p.position.y),.65f*std::cos(p.phase*.87f+t*2.0f+p.position.x),.8f*std::cos(p.phase*1.41f-t*2.3f+p.position.y));
-            target.x+=.16f*std::sin(p.phase+1.15f*t+p.position.y*.8f);
-            target.z+=.16f*std::cos(p.phase*.73f+.95f*t-p.position.y*.7f);
-            p.drift+=(target-p.drift)*(1.0f-std::exp(-p.drag*dt));
-            p.position+=(p.drift+glm::vec3(0,-p.fallSpeed,0))*dt;
-            const float distance=glm::length(p.position), bound=SnowRadius-.02f;
-            if(distance>bound) {
-                const glm::vec3 normal=p.position/distance;
-                p.position=normal*(bound-.03f);
-                const float outward=glm::dot(p.drift,normal);
-                if(outward>0.0f) p.drift-=1.35f*outward*normal;
+            const float radialLength = glm::length(glm::vec2(p.position.x, p.position.z));
+            const glm::vec2 radial = radialLength > .04f ? glm::vec2(p.position.x, p.position.z) / radialLength : glm::vec2(std::cos(p.phase), std::sin(p.phase));
+            const glm::vec2 tangent(-radial.y, radial.x);
+            const float swirl = snowSwirl * radialLength * (.55f + .45f * glm::clamp(radialLength / SnowRadius, 0.0f, 1.0f));
+            const float inward = glm::smoothstep(2.4f, 4.6f, radialLength) * (.55f * snowTurbulence + .35f * std::abs(snowSwirl));
+            glm::vec3 target(tangent.x * swirl - radial.x * inward, 0.0f, tangent.y * swirl - radial.y * inward);
+            const float heightFade = glm::clamp((SnowRadius * p.liftHeight - p.position.y) / glm::max(SnowRadius * p.liftHeight, .6f), 0.0f, 1.0f);
+            target.y += snowUpdraft * 1.85f * heightFade;
+            target += snowTurbulence * glm::vec3(.8f * std::sin(p.phase * 1.13f + t * 2.5f + p.position.y), .65f * std::cos(p.phase * .87f + t * 2.0f + p.position.x), .8f * std::cos(p.phase * 1.41f - t * 2.3f + p.position.y));
+            target.x += .16f * std::sin(p.phase + 1.15f * t + p.position.y * .8f);
+            target.z += .16f * std::cos(p.phase * .73f + .95f * t - p.position.y * .7f);
+            p.drift += (target - p.drift) * (1.0f - std::exp(-p.drag * dt));
+            const glm::vec3 before = p.position;
+            p.position += (p.drift + glm::vec3(0, -p.fallSpeed, 0)) * dt;
+            if (objectLanding(before, p.position, accumulation)) { if (state.snowEnabled)respawn(p);else { p.position.y = glm::max(GroundY, FloorY + groundHeight(p.position.x, p.position.z) + .02f);p.drift = glm::vec3(0.f);p.settled = true; }continue; }
+            const float distance = glm::length(p.position), bound = SnowRadius - .02f;
+            if (distance > bound) {
+                const glm::vec3 normal = p.position / distance;
+                p.position = normal * (bound - .03f);
+                const float outward = glm::dot(p.drift, normal);
+                if (outward > 0.0f) p.drift -= 1.35f * outward * normal;
             }
-            const float landedY=glm::max(GroundY,FloorY+groundHeight(p.position.x,p.position.z)+.02f);
-            if(p.position.y<=landedY) {
-                if(snowUpdraft>=.42f) {p.position.y=landedY+.02f;p.drift.y=std::abs(p.drift.y)*.45f+1.2f*snowUpdraft;continue;}
-                if(accumulation) deposit(p.position.x,p.position.z);
-                if(state.snowEnabled) respawn(p);
-                else {p.position.y=landedY;p.drift=glm::vec3(0);p.settled=true;p.liftThreshold=randomFloat(.08f,.72f);}
+            const float landedY = glm::max(GroundY, FloorY + groundHeight(p.position.x, p.position.z) + .02f);
+            if (p.position.y <= landedY) {
+                if (snowUpdraft >= .42f) { p.position.y = landedY + .02f;p.drift.y = std::abs(p.drift.y) * .45f + 1.2f * snowUpdraft;continue; }
+                if (accumulation) deposit(p.position.x, p.position.z);
+                if (state.snowEnabled) respawn(p);
+                else { p.position.y = landedY;p.drift = glm::vec3(0);p.settled = true;p.liftThreshold = randomFloat(.08f, .72f); }
             }
         }
     }
@@ -1056,18 +1315,19 @@ namespace Wonwoo {
     void onKey(SceneState& state, int key, int action) {
         if (action != GLFW_PRESS && action != GLFW_REPEAT) return;
         if (key == GLFW_KEY_SPACE && action == GLFW_PRESS && !state.firstPerson) {
-            snowTurbulence=1.0f; snowUpdraft=.85f;
-            shakeDirection=-shakeDirection;
-            snowSwirl=shakeDirection*randomFloat(1.7f,2.4f);
+            snowTurbulence = 1.0f; snowUpdraft = .85f;
+            shakeDirection = -shakeDirection;
+            snowSwirl = shakeDirection * randomFloat(1.7f, 2.4f);
             for (auto& p : particles) {
-                if (p.settled) p.liftThreshold=randomFloat(.08f,.72f);
-                else p.drift+=glm::vec3(randomFloat(-2.f,2.f),randomFloat(.6f,2.6f),randomFloat(-2.f,2.f));
+                if (p.settled) p.liftThreshold = randomFloat(.08f, .72f);
+                else p.drift += glm::vec3(randomFloat(-2.f, 2.f), randomFloat(.6f, 2.6f), randomFloat(-2.f, 2.f));
             }
         }
         if (key == GLFW_KEY_LEFT_BRACKET) state.domeAlpha = glm::max(.05f, state.domeAlpha - .05f);
         if (key == GLFW_KEY_RIGHT_BRACKET) state.domeAlpha = glm::min(.65f, state.domeAlpha + .05f);
         if (key == GLFW_KEY_F6 && action == GLFW_PRESS) {
             previewSnow();
+            refreshVillageSurfaces(state.timeSeconds);for (auto& h : surfaceSnow)h = .85f;
             titleTimer = 1.f;
         }
         if (key == GLFW_KEY_G && action == GLFW_PRESS) {
@@ -1088,12 +1348,12 @@ namespace Wonwoo {
         snowVertices.resize(activeFlakes + shed.size());
         //      .
         for (std::size_t i = 0; i < activeFlakes; ++i) {
-            snowVertices[i] = Vertex{ particles[i].position,
+            snowVertices[i] = Vertex{ snowToViewWorld(particles[i].position,state.firstPerson),
                                     glm::vec3(0.0f, 1.0f, 0.0f),
-                                    glm::vec2(particles[i].size * 1.6f, particles[i].phase + state.timeSeconds * (.4f + glm::length(particles[i].drift))) };
+                                    glm::vec2(particles[i].size * 1.6f * (state.firstPerson ? 1.f / VillageScale : 1.f), particles[i].phase + state.timeSeconds * (.4f + glm::length(particles[i].drift))) };
         }
 
-        for (std::size_t i = 0;i < shed.size();++i) snowVertices[activeFlakes + i] = Vertex{ shed[i].p,glm::vec3(0,1,0),glm::vec2(shed[i].size,float(i) * 2.399963f + state.timeSeconds * .5f) };
+        for (std::size_t i = 0;i < shed.size();++i) snowVertices[activeFlakes + i] = Vertex{ snowToViewWorld(shed[i].p,state.firstPerson),glm::vec3(0,1,0),glm::vec2(shed[i].size * (state.firstPerson ? 1.f / VillageScale : 1.f),float(i) * 2.399963f + state.timeSeconds * .5f) };
 
         //    ,    .
         GLint oldProgram = 0, oldVAO = 0, oldVBO = 0;
@@ -1108,6 +1368,7 @@ namespace Wonwoo {
             GLboolean blend = glIsEnabled(GL_BLEND), depthWrite;glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWrite);
             GLint sr, dr, sa, da, er, ea;glGetIntegerv(GL_BLEND_SRC_RGB, &sr);glGetIntegerv(GL_BLEND_DST_RGB, &dr);glGetIntegerv(GL_BLEND_SRC_ALPHA, &sa);glGetIntegerv(GL_BLEND_DST_ALPHA, &da);glGetIntegerv(GL_BLEND_EQUATION_RGB, &er);glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &ea);
             glUseProgram(flakeProgram);glUniformMatrix4fv(glGetUniformLocation(flakeProgram, "view"), 1, GL_FALSE, glm::value_ptr(*context.view));glUniformMatrix4fv(glGetUniformLocation(flakeProgram, "projection"), 1, GL_FALSE, glm::value_ptr(*context.projection));
+            uploadVillageLights(flakeProgram, state);
             glUniform1i(glGetUniformLocation(flakeProgram, "lamp"), state.houseLight ? 1 : 0);glUniform1f(glGetUniformLocation(flakeProgram, "night"), nightBlend);
             glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);glEnable(GL_PROGRAM_POINT_SIZE);
             glBindVertexArray(snowVAO);glBindBuffer(GL_ARRAY_BUFFER, snowVBO);glBufferSubData(GL_ARRAY_BUFFER, 0, snowVertices.size() * sizeof(Vertex), snowVertices.data());glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(snowVertices.size()));
@@ -1160,6 +1421,14 @@ namespace Wonwoo {
             screenRight = glm::normalize(glm::vec3(v[0][0], v[1][0], v[2][0]));
             screenUp = glm::normalize(glm::vec3(v[0][1], v[1][1], v[2][1]));
         }
+        suppressLegacyTrainPuffs(context.program);
+        if (context.program) {
+            GLint previous = 0;glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
+            glUseProgram(context.program);
+            uploadVillageLights(context.program, state);
+            glUniform1f(glGetUniformLocation(context.program, "villageNight"), nightBlend);
+            glUseProgram(static_cast<GLuint>(previous));
+        }
         renderTransition(state);
         renderContents(context, state);
         renderDecor(context, state);
@@ -1174,6 +1443,7 @@ namespace Wonwoo {
         frostAmount = 0.f;frostBrushNext = 0;for (auto& b : frostBrush)b = glm::vec4(0.f);
         accumulation = true;
         state.domeAlpha = .22f;
+        for (auto& h : surfaceSnow)h = 0.f;
         resetParticles();
         // R  . VAO/VBO   .
         //       GPU 

@@ -18,9 +18,10 @@ SceneState state;
 glm::vec3 exteriorSnowmanPosition{0.0f};
 GLuint program=0; Mesh box,sphere,cylinder,cone,hemisphere,disk;
 int width=1000,height=720;
-void draw(const Mesh& m,glm::vec3 pos,glm::vec3 scale,glm::vec3 color){glm::mat4 model=glm::translate(glm::mat4(1),pos);model=glm::scale(model,scale);glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,GL_FALSE,glm::value_ptr(model));glUniform3fv(glGetUniformLocation(program,"uColor"),1,glm::value_ptr(color));m.draw();}
+glm::mat4 villageTransform(1.0f);
+void draw(const Mesh& m,glm::vec3 pos,glm::vec3 scale,glm::vec3 color){glm::mat4 model=glm::translate(villageTransform,pos);model=glm::scale(model,scale);glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,GL_FALSE,glm::value_ptr(model));glUniform3fv(glGetUniformLocation(program,"uColor"),1,glm::value_ptr(color));m.draw();}
 void drawRotated(const Mesh& m, glm::vec3 pos, glm::vec3 scale, glm::vec3 color, float yaw) {
-    glm::mat4 model = glm::translate(glm::mat4(1.0f), pos);
+    glm::mat4 model = glm::translate(villageTransform, pos);
     model = glm::rotate(model, yaw, glm::vec3(0, 1, 0));
     model = glm::scale(model, scale);
     glUniformMatrix4fv(glGetUniformLocation(program, "uModel"), 1, GL_FALSE, glm::value_ptr(model));
@@ -98,7 +99,7 @@ void drawLantern(float x, float z) {
     draw(cone,{x,1.15f,z},{.18f,.15f,.18f},{.24f,.25f,.29f});
 }
 void drawTrainWheel(float x, float y, float z, float yaw) {
-    glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(x,y,z));
+    glm::mat4 model = glm::translate(villageTransform, glm::vec3(x,y,z));
     model = glm::rotate(model, yaw, glm::vec3(0,1,0));
     model = glm::rotate(model, 1.5707963f, glm::vec3(0,0,1));
     model = glm::scale(model, glm::vec3(.22f,.09f,.22f));
@@ -118,7 +119,7 @@ void drawBench(float x, float z, float yaw) {
         part({side,.18f,0},{.10f,.36f,.32f},{.22f,.23f,.25f});
 }
 void drawCircularRail(float centerZ) {
-    constexpr int Segments = 48;
+    constexpr int Segments = 96;
     constexpr float Radius = Village::TrainRadius;
     const glm::vec3 railColor(.24f,.25f,.27f), tieColor(.34f,.22f,.13f);
     for (int i=0;i<Segments;++i) {
@@ -127,7 +128,7 @@ void drawCircularRail(float centerZ) {
         const float yaw = angle;
         for (float side : {-1.0f,1.0f})
             drawRotated(box,{x*(Radius+side*.36f),.12f,centerZ+z*(Radius+side*.36f)},
-                        {.78f,.045f,.075f},railColor,yaw);
+                        {6.2831853f*(Radius+side*.36f)/Segments*1.01f,.045f,.075f},railColor,yaw);
         if (i%3==0)
             drawRotated(box,{x*Radius,.075f,centerZ+z*Radius},{.10f,.055f,.92f},tieColor,yaw);
     }
@@ -202,14 +203,14 @@ void drawTrain(float centerZ, float timeSeconds) {
 }
 void drawInteriorVillage(){
     // A circular snowfield gives the village a finished, snow-globe silhouette.
-    draw(disk,{0,-.225f,0},{26.4f,.18f,26.4f},{.84f,.91f,.98f});
+    if(state.firstPerson) draw(disk,{0,-.225f,0},{34.0f,.18f,34.0f},{.84f,.91f,.98f});
     constexpr float plazaZ = Village::PlazaCenterZ;
     // A circular open square gathers the homes around the village's landmark.
-    draw(disk,{0,-.005f,plazaZ},{8.3f,.02f,8.3f},{.76f,.85f,.93f});
+    draw(disk,{0,-.005f,plazaZ},{12.4f,.02f,12.4f},{.76f,.85f,.93f});
     // A ring of paving stones frames the snowy center of the square.
-    for(int i=0;i<64;++i){
-        const float a=6.2831853f*i/64.0f;
-        const float r=3.92f;
+    for(int i=0;i<80;++i){
+        const float a=6.2831853f*i/80.0f;
+        const float r=5.98f;
         const glm::vec3 color=(i%2==0)?glm::vec3(.57f,.63f,.66f):glm::vec3(.65f,.70f,.72f);
         drawRotated(box,{std::sin(a)*r,.014f,plazaZ+std::cos(a)*r},
                     {.37f,.022f,.30f},color,a);
@@ -220,8 +221,8 @@ void drawInteriorVillage(){
         const float x=std::sin(angle)*HomeRadius,z=plazaZ+std::cos(angle)*HomeRadius;
         drawWinterCabin(x,z,angle+3.1415926f);
         // Pale stone pavers lead each doorway into the central square.
-        for(int step=0;step<7;++step){
-            const float r=4.25f+step*.25f;
+        for(int step=0;step<10;++step){
+            const float r=6.28f+step*.25f;
             drawRotated(box,{std::sin(angle)*r,.012f,plazaZ+std::cos(angle)*r},
                         {.62f,.025f,.34f},{.67f,.75f,.81f},angle);
         }
@@ -297,7 +298,6 @@ void drawInteriorVillage(){
         drawLantern(std::sin(angle)*Village::OuterLampRadius,plazaZ+std::cos(angle)*Village::OuterLampRadius);
         drawWinterTree(std::sin(angle)*Village::OuterTreeRadius,plazaZ+std::cos(angle)*Village::OuterTreeRadius,.82f);
     }
-    draw(disk,{-7.0f,-.035f,5.8f},{2.5f,.02f,1.6f},{.42f,.73f,.86f});
 }
 void renderScene(const glm::mat4& view,const glm::mat4& proj,const glm::vec3& eye){glUseProgram(program);glUniformMatrix4fv(glGetUniformLocation(program,"uView"),1,GL_FALSE,glm::value_ptr(view));glUniformMatrix4fv(glGetUniformLocation(program,"uProjection"),1,GL_FALSE,glm::value_ptr(proj));glUniform3fv(glGetUniformLocation(program,"uCameraPosition"),1,glm::value_ptr(eye));glUniform3f(glGetUniformLocation(program,"uLightDirection"),-0.4f,-1.0f,-0.3f);glUniform1f(glGetUniformLocation(program,"uAmbient"),state.night?.12f:.35f);glUniform1f(glGetUniformLocation(program,"uAlpha"),1.0f);
  if(state.firstPerson)drawInteriorVillage();
@@ -305,9 +305,10 @@ void renderScene(const glm::mat4& view,const glm::mat4& proj,const glm::vec3& ey
   draw(disk,{0,-.225f,0},{9.4f,.18f,9.4f},{.84f,.91f,1});
   draw(disk,{0,-.79f,0},{10.4f,.95f,10.4f},{.27f,.18f,.13f});
   draw(disk,{0,-1.31f,0},{10.0f,.16f,10.0f},{.52f,.32f,.18f});
-  // Exterior cabin and pine are replaced by the village layout in first-person view.
-  draw(box,{-.8f,.55f,0},{1.7f,1.1f,1.45f},{.68f,.32f,.2f}); draw(cone,{-.8f,1.45f,0},{1.35f,.85f,1.3f},{.28f,.16f,.14f}); draw(box,{-.8f,.25f,.74f},{.34f,.62f,.05f},{.22f,.12f,.08f}); draw(box,{-1.28f,.68f,.75f},{.3f,.3f,.04f},{.72f,.88f,1}); draw(box,{-0.3f,.68f,.75f},{.3f,.3f,.04f},{.72f,.88f,1});
-  draw(cylinder,{1.55f,.48f,-.5f},{.22f,.95f,.22f},{.32f,.2f,.12f}); draw(cone,{1.55f,1.05f,-.5f},{1.15f,1.4f,1.15f},{.07f,.32f,.18f}); draw(cone,{1.55f,1.65f,-.5f},{.9f,1.25f,.9f},{.08f,.4f,.22f}); draw(cone,{1.55f,2.15f,-.5f},{.62f,1.05f,.62f},{.1f,.46f,.26f});
+  villageTransform=glm::scale(glm::mat4(1.0f),glm::vec3(Village::ExteriorScale));
+  villageTransform=glm::translate(villageTransform,glm::vec3(0,0,-Village::PlazaCenterZ));
+  drawInteriorVillage();
+  villageTransform=glm::mat4(1.0f);
  }
  // Hide the snowman body when the camera is at its eye level.
  if(!state.firstPerson){draw(sphere,state.snowmanPosition+glm::vec3(.35f,.12f,1.55f),{.204f,.165f,.174f},{.94f,.97f,1}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.273f,1.55f),{.144f,.126f,.129f},{.97f,.99f,1}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.384f,1.55f),{.096f,.096f,.096f},{.98f,.99f,1});}

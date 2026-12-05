@@ -681,7 +681,7 @@ void main(){
         glUniform1f(loc("roofCover"), glm::clamp(roofSnow / VisibleRoofDepth, 0.f, 1.f));
         // Compute each grid point once, then share heights and normals between triangles.
         constexpr int side = GroundGrid + 1;
-        const float groundWidth = state.firstPerson ? 26.4f : 9.4f;
+        const float groundWidth = state.firstPerson ? 34.0f : 9.4f;
         const float cell = groundWidth / GroundGrid;
         std::vector<float> heights(side * side);
         std::vector<float> trailGrid(side * side);
@@ -718,29 +718,8 @@ void main(){
         const glm::vec3 positions[3] = { { -.8f,.55f,0 },{ -.8f,1.45f,0 },{ 0,-.045f,0 } };
         const glm::vec3 scales[3] = { { 1.7f,1.1f,1.45f },{ 1.35f,.85f,1.3f },{ groundWidth,1,groundWidth } };
         for (int k = 0;k < 3;++k) {
-            if (state.firstPerson && k < 2) continue;
+            if (k < 2) continue;
             glm::mat4 m = glm::scale(glm::translate(glm::mat4(1), positions[k]), scales[k]);glUniformMatrix4fv(loc("model"), 1, GL_FALSE, glm::value_ptr(m));glUniform1i(loc("kind"), k);glBindTexture(GL_TEXTURE_2D, surfaceTex[k]);glBindVertexArray(surfaceVAO[k]);glDrawArrays(GL_TRIANGLES, 0, surfaceCount[k]);
-        }
-        if (!state.firstPerson) {
-        if (roofSnow > .16f) {
-            const float thickness = (roofSnow - .16f) * VisibleRoofDepth / (VisibleRoofDepth - .16f);
-            glBindTexture(GL_TEXTURE_2D, surfaceTex[1]);
-            glm::mat4 m = glm::scale(glm::translate(glm::mat4(1), glm::vec3(-.8f, 1.45f + thickness * .5f, 0)), glm::vec3(1.35f + thickness * .65f, .85f + thickness, 1.3f + thickness * .65f));
-            glUniformMatrix4fv(loc("model"), 1, GL_FALSE, glm::value_ptr(m));glUniform1i(loc("kind"), 3);glBindVertexArray(surfaceVAO[1]);glDrawArrays(GL_TRIANGLES, 0, surfaceCount[1]);
-        }
-        if (treeSnow > .001f) {
-            glUniform1f(loc("treeCover"), treeSnow);
-            glUniform1i(loc("kind"), 4);
-            glBindTexture(GL_TEXTURE_2D, surfaceTex[1]);
-            glBindVertexArray(surfaceVAO[1]);
-            for (int k = 0;k < 3;++k) {
-                float puff = .025f * treeSnow;
-                glm::mat4 m = glm::scale(glm::translate(glm::mat4(1), glm::vec3(TreeX, TreeY[k] + puff * .5f, TreeZ)), glm::vec3(TreeR[k] + puff, TreeH[k] + puff, TreeR[k] + puff));
-                glUniformMatrix4fv(loc("model"), 1, GL_FALSE, glm::value_ptr(m));
-                glDrawArrays(GL_TRIANGLES, 0, surfaceCount[1]);
-            }
-
-        }
         }
         glPolygonOffset(factor, units);if (!offset)glDisable(GL_POLYGON_OFFSET_FILL);glBindTexture(GL_TEXTURE_2D, tex);glActiveTexture(active);glBindVertexArray(vao);glUseProgram(prog);
     }
@@ -812,8 +791,8 @@ void main(){
         glUseProgram(decorProgram);glBindVertexArray(decorVAO);glBindBuffer(GL_ARRAY_BUFFER, decorVBO);glDisable(GL_CULL_FACE);glEnable(GL_PROGRAM_POINT_SIZE);
         glUniformMatrix4fv(glGetUniformLocation(decorProgram, "view"), 1, GL_FALSE, glm::value_ptr(*ctx.view));glUniformMatrix4fv(glGetUniformLocation(decorProgram, "projection"), 1, GL_FALSE, glm::value_ptr(*ctx.projection));
         auto draw = [&](const std::vector<Vertex>& v, GLenum mode, int sprite) {if (v.empty())return;glUniform1i(glGetUniformLocation(decorProgram, "sprite"), sprite);glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(Vertex), v.data(), GL_DYNAMIC_DRAW);glDrawArrays(mode, 0, static_cast<GLsizei>(v.size()));};
-        glDisable(GL_BLEND);glDepthMask(GL_TRUE);draw(solid, GL_TRIANGLES, 0);
-        glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);draw(sky, GL_POINTS, 3);draw(translucent, GL_TRIANGLES, 0);draw(smoke, GL_POINTS, 1);
+        glDisable(GL_BLEND);glDepthMask(GL_TRUE);
+        glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);draw(sky, GL_POINTS, 3);
         glDepthMask(write);glBlendFuncSeparate(sr, dr, sa, da);glBlendEquationSeparate(er, ea);if (!blend)glDisable(GL_BLEND);if (cull)glEnable(GL_CULL_FACE);if (!point)glDisable(GL_PROGRAM_POINT_SIZE);glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER, vbo);glUseProgram(prog);
     }
 
@@ -1019,7 +998,6 @@ namespace Wonwoo {
 
     static void renderContents(const RenderContext& context, const SceneState& state) {
         renderSurfaces(context, state);
-        renderHouseLight(context, state);
         if (!snowVAO || (!state.snowEnabled && shed.empty())) return;
         if (!context.program && !flakeProgram) return;
 

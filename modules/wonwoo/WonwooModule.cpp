@@ -625,7 +625,19 @@ void main(){vec4 w=model*vec4(p,1);world=w.xyz;N=mat3(transpose(inverse(model)))
 
 in vec3 world,N; in vec2 texUV; in float trailAmount; out vec4 color;
 uniform sampler2D tex; uniform int lamp, kind; uniform float night; uniform vec3 eye; uniform float depth, roofCover, treeCover;
+uniform vec2 plazaCenter; uniform float plazaRadius;
 void main(){
+ if(kind==2 && length(world.xz-plazaCenter)<plazaRadius) discard;
+ if(kind==2){
+  vec2 rel=(world.xz-plazaCenter)/(plazaRadius/6.18);
+  for(int i=0;i<6;i++){
+   float a=6.2831853*float(i)/6.0;
+   vec2 forward=vec2(sin(a),cos(a));
+   float along=dot(rel,forward);
+   float across=dot(rel,vec2(forward.y,-forward.x));
+   if(along>=6.08 && along<=8.30 && abs(across)<.55) discard;
+  }
+ }
  vec3 normal=normalize(N); vec3 base=texture(tex,texUV).rgb; float snowMask=0.0;
 
  if(kind==1 || kind==3) {
@@ -789,6 +801,8 @@ void main(){
 
         glUniformMatrix4fv(loc("view"), 1, GL_FALSE, glm::value_ptr(*ctx.view));glUniformMatrix4fv(loc("projection"), 1, GL_FALSE, glm::value_ptr(*ctx.projection));glUniform1i(loc("tex"), 0);glUniform1f(loc("night"), nightBlend * nightBlend * (3.f - 2.f * nightBlend));glUniform3fv(loc("eye"), 1, glm::value_ptr(ctx.cameraPosition));glUniform1i(loc("lamp"), state.houseLight);glUniform1f(loc("depth"), snowDepth);
         glUniform1f(loc("roofCover"), glm::clamp(roofSnow / VisibleRoofDepth, 0.f, 1.f));
+        glUniform2f(loc("plazaCenter"),0.0f,state.firstPerson?Village::PlazaCenterZ:0.0f);
+        glUniform1f(loc("plazaRadius"),6.18f*(state.firstPerson?1.0f:Village::ExteriorScale));
         // Compute each grid point once, then share heights and normals between triangles.
         constexpr int side = GroundGrid + 1;
         const float groundWidth = state.firstPerson ? 34.0f : 9.4f;

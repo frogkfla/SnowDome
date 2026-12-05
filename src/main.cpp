@@ -16,7 +16,7 @@ namespace {
 struct Camera { float yaw=0.72f,pitch=0.28f,distance=16.0f; bool dragging=false; double x=0,y=0; } camera;
 SceneState state;
 glm::vec3 exteriorSnowmanPosition{0.0f};
-GLuint program=0; Mesh box,sphere,cylinder,cone,hemisphere,disk;
+GLuint program=0; Mesh box,sphere,cylinder,cone,hemisphere,disk,plazaStones,cabinRoof,winterBase;
 int width=1000,height=720;
 glm::mat4 villageTransform(1.0f);
 void draw(const Mesh& m,glm::vec3 pos,glm::vec3 scale,glm::vec3 color){glm::mat4 model=glm::translate(villageTransform,pos);model=glm::scale(model,scale);glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,GL_FALSE,glm::value_ptr(model));glUniform3fv(glGetUniformLocation(program,"uColor"),1,glm::value_ptr(color));m.draw();}
@@ -28,14 +28,29 @@ void drawRotated(const Mesh& m, glm::vec3 pos, glm::vec3 scale, glm::vec3 color,
     glUniform3fv(glGetUniformLocation(program, "uColor"), 1, glm::value_ptr(color));
     m.draw();
 }
-void keyCallback(GLFWwindow* w,int key,int,int action,int){if(key==GLFW_KEY_ESCAPE&&action==GLFW_PRESS)glfwSetWindowShouldClose(w,1);if(action==GLFW_PRESS){switch(key){case GLFW_KEY_C:state.autoTour=!state.autoTour;break;case GLFW_KEY_1:state.night=false;break;case GLFW_KEY_2:state.night=true;break;case GLFW_KEY_L:state.houseLight=!state.houseLight;break;case GLFW_KEY_N:state.snowEnabled=!state.snowEnabled;break;case GLFW_KEY_T:state.domeVisible=!state.domeVisible;break;case GLFW_KEY_SPACE:break;case GLFW_KEY_V:if(!state.firstPerson){exteriorSnowmanPosition=state.snowmanPosition;state.firstPerson=true;}else{state.firstPerson=false;state.snowmanPosition=exteriorSnowmanPosition;state.trainCarIndex=-1;state.jumpHeight=state.jumpVelocity=0.0f;}camera.dragging=false;glfwSetInputMode(w,GLFW_CURSOR,state.firstPerson?GLFW_CURSOR_DISABLED:GLFW_CURSOR_NORMAL);glfwGetCursorPos(w,&camera.x,&camera.y);break;case GLFW_KEY_R:Harim::reset(state);Wonwoo::reset(state);state=SceneState{};exteriorSnowmanPosition=glm::vec3(0.0f);camera.dragging=false;glfwSetInputMode(w,GLFW_CURSOR,GLFW_CURSOR_NORMAL);glfwGetCursorPos(w,&camera.x,&camera.y);break;default:break;}}Harim::onKey(state,key,action);Wonwoo::onKey(state,key,action);}
+void drawLightWire(glm::vec3 from, glm::vec3 to) {
+    const glm::vec3 delta=to-from;
+    const float length=glm::length(delta);
+    if(length<.0001f) return;
+    const glm::vec3 direction=delta/length;
+    const glm::vec3 up(0,1,0);
+    const glm::vec3 axis=glm::cross(up,direction);
+    glm::mat4 model=glm::translate(villageTransform,(from+to)*.5f);
+    if(glm::length(axis)>.0001f)
+        model=glm::rotate(model,std::acos(glm::clamp(glm::dot(up,direction),-1.0f,1.0f)),glm::normalize(axis));
+    model=glm::scale(model,glm::vec3(.012f,length,.012f));
+    glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,GL_FALSE,glm::value_ptr(model));
+    glUniform3f(glGetUniformLocation(program,"uColor"),.12f,.16f,.12f);
+    cylinder.draw();
+}
+void keyCallback(GLFWwindow* w,int key,int,int action,int){if(key==GLFW_KEY_ESCAPE&&action==GLFW_PRESS)glfwSetWindowShouldClose(w,1);if(action==GLFW_PRESS){switch(key){case GLFW_KEY_C:state.autoTour=!state.autoTour;break;case GLFW_KEY_1:state.night=false;break;case GLFW_KEY_2:state.night=true;break;case GLFW_KEY_L:state.houseLight=!state.houseLight;break;case GLFW_KEY_N:state.snowEnabled=!state.snowEnabled;break;case GLFW_KEY_T:state.domeVisible=!state.domeVisible;break;case GLFW_KEY_SPACE:break;case GLFW_KEY_V:if(!state.firstPerson){exteriorSnowmanPosition=state.snowmanPosition;state.snowmanPosition=glm::vec3((state.snowmanPosition.x+.35f)/Village::ExteriorScale-.35f,0.0f,(state.snowmanPosition.z+1.55f)/Village::ExteriorScale+Village::PlazaCenterZ-1.55f);state.firstPerson=true;}else{state.firstPerson=false;state.snowmanPosition=glm::vec3((state.snowmanPosition.x+.35f)*Village::ExteriorScale-.35f,0.0f,(state.snowmanPosition.z+1.55f-Village::PlazaCenterZ)*Village::ExteriorScale-1.55f);state.trainCarIndex=-1;state.jumpHeight=state.jumpVelocity=0.0f;}camera.dragging=false;glfwSetInputMode(w,GLFW_CURSOR,state.firstPerson?GLFW_CURSOR_DISABLED:GLFW_CURSOR_NORMAL);glfwGetCursorPos(w,&camera.x,&camera.y);break;case GLFW_KEY_R:Harim::reset(state);Wonwoo::reset(state);state=SceneState{};exteriorSnowmanPosition=glm::vec3(0.0f);camera.dragging=false;glfwSetInputMode(w,GLFW_CURSOR,GLFW_CURSOR_NORMAL);glfwGetCursorPos(w,&camera.x,&camera.y);break;default:break;}}Harim::onKey(state,key,action);Wonwoo::onKey(state,key,action);}
 void mouseButton(GLFWwindow* w,int button,int action,int){if(!state.firstPerson && button==GLFW_MOUSE_BUTTON_LEFT){camera.dragging=action==GLFW_PRESS;glfwGetCursorPos(w,&camera.x,&camera.y);}}
 void cursor(GLFWwindow*,double x,double y){if(state.firstPerson){state.firstPersonYaw+=float(x-camera.x)*.003f;state.firstPersonPitch=glm::clamp(state.firstPersonPitch-float(y-camera.y)*.003f,-1.35f,1.35f);}else if(camera.dragging){camera.yaw+=float(x-camera.x)*.008f;camera.pitch=glm::clamp(camera.pitch+float(y-camera.y)*.008f,-1.35f,1.35f);}camera.x=x;camera.y=y;}
 void scroll(GLFWwindow*,double,double y){camera.distance=glm::clamp(camera.distance-float(y)*.7f,7.0f,30.0f);}
 void framebuffer(GLFWwindow*,int w,int h){width=w;height=std::max(1,h);glViewport(0,0,w,height);}
 void buildMeshes(){
     box.upload(Geometry::makeBox()); sphere.upload(Geometry::makeUvSphere());
-    cylinder.upload(Geometry::makeCylinder()); cone.upload(Geometry::makeCone());
+    cylinder.upload(Geometry::makeCylinder()); cone.upload(Geometry::makeCone(64));
     hemisphere.upload(Geometry::makeHemisphere());
     std::vector<Vertex> diskVertices;
     constexpr int slices=160;
@@ -55,40 +70,139 @@ void buildMeshes(){
         diskVertices.insert(diskVertices.end(),{topCenter,q,p,bottomCenter,pb,qb,ps,qs,qt,ps,qt,pt});
     }
     disk.upload(diskVertices);
+    // Tapered, softly stepped pedestal; each ring is capped by adjoining faces.
+    std::vector<Vertex> baseVertices;
+    const float ys[]={-2.05f,-1.96f,-1.81f,-.54f,-.39f,-.315f};
+    const float radii[]={5.15f,5.23f,5.12f,4.86f,4.94f,4.95f};
+    for(int band=0;band<5;++band) for(int i=0;i<slices;++i){
+        const float a=6.2831853f*i/slices,b=6.2831853f*(i+1)/slices;
+        const float slope=(radii[band]-radii[band+1])/(ys[band+1]-ys[band]);
+        auto vertex=[&](float angle,int ring){
+            return Vertex{{radii[ring]*std::sin(angle),ys[ring],radii[ring]*std::cos(angle)},
+                          glm::normalize(glm::vec3(std::sin(angle),slope,std::cos(angle))),{0,0}};
+        };
+        const Vertex a0=vertex(a,band),b0=vertex(b,band),a1=vertex(a,band+1),b1=vertex(b,band+1);
+        baseVertices.insert(baseVertices.end(),{a0,a1,b1,a0,b1,b0});
+    }
+    winterBase.upload(baseVertices);
+    // Assemble the entire paving surface into a single mesh.
+    std::vector<Vertex> stoneVertices;
+    const auto stoneBox=Geometry::makeBox();
+    constexpr float step=.43f, radius=6.06f;
+    for(int z=-14;z<=14;++z) for(int x=-14;x<=14;++x){
+        const float px=(x+(z%2?0.5f:0.0f))*step, pz=z*step;
+        if(glm::length(glm::vec2(px,pz))>radius-.32f) continue;
+        for(auto v:stoneBox){
+            v.position=glm::vec3(px,.027f,pz)+v.position*glm::vec3(.40f,.035f,.40f);
+            stoneVertices.push_back(v);
+        }
+    }
+    plazaStones.upload(stoneVertices);
+    // A solid pitched roof with a ridge running from front to back.
+    std::vector<Vertex> roofVertices;
+    auto face=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c){
+        const glm::vec3 normal=glm::normalize(glm::cross(b-a,c-a));
+        roofVertices.push_back({a,normal,{0,0}});roofVertices.push_back({b,normal,{1,0}});roofVertices.push_back({c,normal,{.5f,1}});
+    };
+    const glm::vec3 lf(-.5f,-.5f,.5f),rf(.5f,-.5f,.5f),tf(0,.5f,.5f);
+    const glm::vec3 lb(-.5f,-.5f,-.5f),rb(.5f,-.5f,-.5f),tb(0,.5f,-.5f);
+    face(lf,rf,tf);face(rb,lb,tb);
+    face(lf,tf,tb);face(lf,tb,lb);
+    face(rf,rb,tb);face(rf,tb,tf);
+    face(lf,lb,rb);face(lf,rb,rf);
+    cabinRoof.upload(roofVertices);
 }
 void drawWinterTree(float x, float z, float scale) {
     draw(cylinder,{x,.40f*scale,z},{.18f*scale,.8f*scale,.18f*scale},{.30f,.19f,.12f});
     draw(cone,{x,1.0f*scale,z},{.85f*scale,1.5f*scale,.85f*scale},{.07f,.31f,.18f});
     draw(cone,{x,1.65f*scale,z},{.62f*scale,1.25f*scale,.62f*scale},{.09f,.39f,.23f});
     draw(cone,{x,2.12f*scale,z},{.40f*scale,.95f*scale,.40f*scale},{.91f,.96f,1.0f});
+    draw(cone,{x,1.34f*scale,z},{.69f*scale,.75f*scale,.69f*scale},{.08f,.35f,.19f});
+    draw(cone,{x,1.83f*scale,z},{.48f*scale,.57f*scale,.48f*scale},{.11f,.40f,.23f});
+    for(int i=0;i<9;++i){
+        float a=6.2831853f*i/9.0f;
+        draw(sphere,{x+std::cos(a)*.53f*scale,1.14f*scale,z+std::sin(a)*.53f*scale},
+             {.13f*scale,.045f*scale,.13f*scale},{.88f,.94f,.98f});
+    }
 }
 void drawWinterCabin(float x, float z, float yaw) {
     auto part = [=](const Mesh& mesh, glm::vec3 local, glm::vec3 scale, glm::vec3 color) {
+        const float heightScale=1.9f;
+        const float widthScale=1.22f;
+        local.y*=heightScale;
+        local.x*=widthScale;
+        local.z*=widthScale;
+        scale.y*=heightScale;
+        scale.x*=widthScale;
+        scale.z*=widthScale;
         const float c = std::cos(yaw), s = std::sin(yaw);
         glm::vec3 rotated(c * local.x + s * local.z, local.y, -s * local.x + c * local.z);
         drawRotated(mesh, glm::vec3(x, 0, z) + rotated, scale, color, yaw);
     };
     const glm::vec3 walls=(x<0)?glm::vec3(.47f,.25f,.17f):glm::vec3(.58f,.37f,.25f);
+    const glm::vec3 trim(.23f,.13f,.09f), cream(.87f,.84f,.73f);
     part(box,{0,.55f,0},{1.7f,1.1f,1.4f},walls);
-    part(cone,{0,1.39f,0},{1.28f,.8f,1.18f},{.81f,.89f,.95f});
+    part(cabinRoof,{0,1.43f,0},{2.05f,.72f,1.74f},{.34f,.19f,.15f});
+    part(cabinRoof,{0,1.48f,0},{2.10f,.72f,1.79f},{.86f,.93f,.97f});
     part(box,{0,.06f,.04f},{1.78f,.12f,1.46f},{.29f,.23f,.20f});
+    // Corner timbers and eaves give the cottage a framed wooden facade.
+    for(float side:{-.82f,.82f}){
+        part(box,{side,.57f,.71f},{.085f,1.04f,.08f},trim);
+        part(box,{side,.57f,-.69f},{.085f,1.04f,.08f},trim);
+    }
+    part(box,{0,1.10f,.72f},{1.78f,.07f,.09f},trim);
+    part(box,{0,1.10f,-.70f},{1.78f,.07f,.09f},trim);
     for(float h:{.24f,.44f,.64f,.84f,1.04f})
         part(box,{0,h,.707f},{1.68f,.025f,.02f},{.34f,.20f,.14f});
     part(box,{0,.22f,.72f},{.34f,.55f,.05f},{.20f,.12f,.08f});
+    part(box,{-.20f,.29f,.76f},{.055f,.58f,.06f},cream);
+    part(box,{.20f,.29f,.76f},{.055f,.58f,.06f},cream);
+    part(box,{0,.59f,.76f},{.45f,.055f,.06f},cream);
+    part(sphere,{.11f,.28f,.76f},{.035f,.035f,.035f},{.94f,.70f,.29f});
+    part(box,{0,.04f,.83f},{.58f,.08f,.26f},{.55f,.43f,.34f});
+    part(box,{0,.01f,.98f},{.75f,.04f,.24f},{.68f,.68f,.65f});
     const glm::vec3 window=state.houseLight?glm::vec3(1.0f,.72f,.30f):glm::vec3(.40f,.58f,.70f);
     part(box,{-.51f,.70f,.73f},{.32f,.30f,.05f},window);
     part(box,{.51f,.70f,.73f},{.32f,.30f,.05f},window);
     for(float xw:{-.51f,.51f}) {
+        part(box,{xw,.70f,.715f},{.40f,.39f,.02f},{.22f,.14f,.10f});
         part(box,{xw,.70f,.765f},{.025f,.34f,.02f},{.25f,.16f,.12f});
         part(box,{xw,.70f,.766f},{.36f,.025f,.02f},{.25f,.16f,.12f});
         part(box,{xw,.51f,.77f},{.39f,.05f,.12f},{.91f,.95f,.98f});
+        for(float side:{-.24f,.24f}){
+            part(box,{xw+side,.70f,.735f},{.08f,.38f,.035f},{.28f,.34f,.25f});
+            for(float h:{.58f,.67f,.76f,.85f})
+                part(box,{xw+side,h,.76f},{.08f,.015f,.015f},{.48f,.50f,.37f});
+        }
+        part(box,{xw,.46f,.77f},{.43f,.08f,.14f},{.36f,.20f,.12f});
+        for(int j=-2;j<=2;++j)
+            part(sphere,{xw+j*.075f,.51f,.79f},{.08f,.06f,.08f},j%2?glm::vec3(.74f,.12f,.12f):glm::vec3(.12f,.36f,.20f));
     }
     for(int i=0;i<9;++i){
         const float px=-.74f+i*.185f;
-        part(sphere,{px,1.11f,.76f},{.032f,.032f,.032f},state.houseLight?glm::vec3(1.0f,.72f,.27f):glm::vec3(.45f,.42f,.32f));
+        const float swag=.035f*std::sin(3.1415926f*(px+.74f)/1.48f);
+        part(sphere,{px,1.11f-swag,.78f},{.040f,.040f,.040f},state.houseLight?glm::vec3(1.0f,.72f,.27f):glm::vec3(.45f,.42f,.32f));
+        part(sphere,{px,1.075f-swag,.755f},{.075f,.045f,.045f},{.07f,.27f,.15f});
+    }
+    for(float side:{-.74f,.74f}){
+        part(sphere,{side,1.08f,.79f},{.09f,.045f,.035f},{.75f,.08f,.08f});
+        part(box,{side,1.03f,.79f},{.025f,.10f,.025f},{.75f,.08f,.08f});
     }
     part(box,{0,.58f,.755f},{.08f,.05f,.03f},{.77f,.56f,.24f});
-    part(box,{-.54f,1.25f,-.20f},{.22f,.5f,.22f},{.35f,.22f,.16f});
+    // A small evergreen wreath and red bow decorate the entrance.
+    for(int i=0;i<10;++i){
+        const float a=6.2831853f*i/10.0f;
+        part(sphere,{.105f*std::cos(a),.43f+.105f*std::sin(a),.758f},
+             {.075f,.075f,.03f},{.07f,.32f,.16f});
+    }
+    part(box,{0,.32f,.78f},{.10f,.04f,.03f},{.75f,.08f,.08f});
+    // Snow-covered entrance canopy and two slim porch posts.
+    part(cabinRoof,{0,.91f,.84f},{.70f,.28f,.42f},{.31f,.18f,.12f});
+    part(cabinRoof,{0,.95f,.84f},{.74f,.28f,.46f},{.88f,.94f,.97f});
+    for(float side:{-.34f,.34f})
+        part(box,{side,.37f,1.00f},{.045f,.74f,.045f},trim);
+    part(box,{-.58f,1.55f,-.32f},{.24f,.68f,.24f},{.35f,.22f,.16f});
+    part(box,{-.58f,1.91f,-.32f},{.31f,.08f,.31f},{.87f,.93f,.96f});
 }
 void drawLantern(float x, float z) {
     draw(cylinder,{x,.43f,z},{.055f,.86f,.055f},{.22f,.23f,.27f});
@@ -97,26 +211,39 @@ void drawLantern(float x, float z) {
     for(float dx:{-.12f,.12f}) for(float dz:{-.12f,.12f})
         draw(box,{x+dx,.96f,z+dz},{.025f,.29f,.025f},{.24f,.23f,.22f});
     draw(cone,{x,1.15f,z},{.18f,.15f,.18f},{.24f,.25f,.29f});
+    // Evergreen and a red ribbon brighten the existing lamp post.
+    for(int i=0;i<8;++i){
+        const float a=6.2831853f*i/8.0f;
+        draw(sphere,{x+.09f*std::cos(a),.59f,z+.09f*std::sin(a)},
+             {.055f,.055f,.055f},{.07f,.29f,.15f});
+    }
+    draw(sphere,{x,.59f,z+.115f},{.075f,.055f,.04f},{.75f,.08f,.08f});
 }
 void drawTrainWheel(float x, float y, float z, float yaw) {
     glm::mat4 model = glm::translate(villageTransform, glm::vec3(x,y,z));
     model = glm::rotate(model, yaw, glm::vec3(0,1,0));
-    model = glm::rotate(model, 1.5707963f, glm::vec3(0,0,1));
-    model = glm::scale(model, glm::vec3(.22f,.09f,.22f));
+    model = glm::rotate(model, 1.5707963f, glm::vec3(1,0,0));
+    model = glm::scale(model, glm::vec3(.44f,.09f,.44f));
     glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,GL_FALSE,glm::value_ptr(model));
     glUniform3f(glGetUniformLocation(program,"uColor"),.12f,.14f,.17f);
-    cylinder.draw();
+    disk.draw();
 }
 void drawBench(float x, float z, float yaw) {
     auto part=[&](glm::vec3 local,glm::vec3 size,glm::vec3 color){
         const float c=std::cos(yaw),s=std::sin(yaw);
         drawRotated(box,{x+c*local.x+s*local.z,local.y,z-s*local.x+c*local.z},size,color,yaw);
     };
-    const glm::vec3 wood(.43f,.25f,.14f);
-    part({0,.36f,0},{1.15f,.12f,.38f},wood);
-    part({0,.67f,-.15f},{1.15f,.52f,.10f},wood);
-    for(float side:{-.46f,.46f})
-        part({side,.18f,0},{.10f,.36f,.32f},{.22f,.23f,.25f});
+    const glm::vec3 wood(.48f,.27f,.15f), metal(.20f,.22f,.23f);
+    for(float z:{-.14f,0.0f,.14f})
+        part({0,.23f,z},{1.18f,.08f,.12f},wood);
+    for(float h:{.39f,.50f,.61f})
+        part({0,h,-.19f},{1.18f,.08f,.07f},wood);
+    part({0,.67f,-.19f},{1.20f,.04f,.12f},{.88f,.94f,.97f});
+    for(float side:{-.48f,.48f}) {
+        part({side,.11f,0},{.08f,.22f,.32f},metal);
+        part({side,.44f,-.19f},{.06f,.47f,.06f},metal);
+        part({side,.36f,0},{.07f,.05f,.42f},metal);
+    }
 }
 void drawCircularRail(float centerZ) {
     constexpr int Segments = 96;
@@ -129,8 +256,11 @@ void drawCircularRail(float centerZ) {
         for (float side : {-1.0f,1.0f})
             drawRotated(box,{x*(Radius+side*.36f),.12f,centerZ+z*(Radius+side*.36f)},
                         {6.2831853f*(Radius+side*.36f)/Segments*1.01f,.045f,.075f},railColor,yaw);
-        if (i%3==0)
+        if (i%2==0)
             drawRotated(box,{x*Radius,.075f,centerZ+z*Radius},{.10f,.055f,.92f},tieColor,yaw);
+        for (float side : {-1.0f,1.0f})
+            drawRotated(box,{x*(Radius+side*.36f),.146f,centerZ+z*(Radius+side*.36f)},
+                        {6.2831853f*(Radius+side*.36f)/Segments*1.01f,.012f,.035f},{.52f,.55f,.56f},yaw);
     }
 }
 void drawTrain(float centerZ, float timeSeconds) {
@@ -139,7 +269,7 @@ void drawTrain(float centerZ, float timeSeconds) {
     const float headAngle = timeSeconds * AngularSpeed;
     const glm::vec3 green(.035f,.23f,.18f), darkGreen(.025f,.14f,.12f);
     const glm::vec3 gold(.82f,.62f,.28f), roof(.07f,.25f,.20f), glass(.35f,.57f,.58f);
-    for (int car=0;car<3;++car) {
+    for (int car=0;car<Village::TrainCarCount;++car) {
         const float angle = headAngle - car*Village::TrainCarSpacing;
         const float x = std::sin(angle)*Radius, z = centerZ+std::cos(angle)*Radius;
         const float yaw = angle;
@@ -150,6 +280,10 @@ void drawTrain(float centerZ, float timeSeconds) {
         const float half=Village::TrainCarHalfLength;
         part(box,{0,.30f,0},{half*2,.16f,.96f},green);
         part(box,{0,.20f,0},{half*2+.08f,.10f,1.0f},darkGreen);
+        for(float side:{-.485f,.485f}) {
+            part(box,{0,.37f,side},{half*1.85f,.035f,.025f},gold);
+            part(box,{0,.24f,side},{half*1.85f,.025f,.025f},gold);
+        }
         if(car==0){
             part(box,{.25f,.65f,0},{.85f,.54f,.68f},green);
             part(box,{-.43f,.78f,0},{.50f,.78f,.78f},green);
@@ -158,6 +292,8 @@ void drawTrain(float centerZ, float timeSeconds) {
                 part(box,{-.43f,.88f,side},{.30f,.30f,.02f},glass);
             part(cylinder,{.45f,1.05f,0},{.14f,.45f,.14f},darkGreen);
             part(cylinder,{.45f,1.30f,0},{.20f,.08f,.20f},gold);
+            part(box,{half+.03f,.32f,0},{.07f,.16f,.88f},gold);
+            part(sphere,{half+.06f,.66f,0},{.18f,.18f,.10f},{1.0f,.83f,.42f});
             for(float side:{-.25f,.25f})
                 part(sphere,{half+.025f,.52f,side},{.12f,.12f,.12f},{1.0f,.78f,.38f});
             for(int puff=0;puff<4;++puff){
@@ -169,6 +305,8 @@ void drawTrain(float centerZ, float timeSeconds) {
             // The left side has an open middle entrance and a low step.
             part(box,{0,1.25f,0},{1.50f,.12f,1.04f},roof);
             part(box,{0,1.32f,0},{1.40f,.025f,.96f},{.81f,.88f,.88f});
+            for(float side:{-.50f,.50f})
+                part(box,{0,1.22f,side},{1.48f,.035f,.035f},gold);
             for(float side:{-.46f,.46f}) {
                 for(float along:{-.66f,.66f})
                     part(box,{along,.78f,side},{.06f,.94f,.06f},darkGreen);
@@ -193,7 +331,7 @@ void drawTrain(float centerZ, float timeSeconds) {
             drawTrainWheel(wheel.x,wheel.y,wheel.z,yaw);
         }
         // Couplers bridge the gaps between the cars while following the bend.
-        if(car<2){
+        if(car<Village::TrainCarCount-1){
             const float middle=angle-Village::TrainCarSpacing*.5f;
             const float length=.35f;
             drawRotated(box,{std::sin(middle)*Radius,.19f,centerZ+std::cos(middle)*Radius},
@@ -207,6 +345,7 @@ void drawInteriorVillage(){
     constexpr float plazaZ = Village::PlazaCenterZ;
     // A circular open square gathers the homes around the village's landmark.
     draw(disk,{0,-.005f,plazaZ},{12.4f,.02f,12.4f},{.76f,.85f,.93f});
+    draw(plazaStones,{0,0,plazaZ},{1,1,1},{.57f,.61f,.62f});
     // A ring of paving stones frames the snowy center of the square.
     for(int i=0;i<80;++i){
         const float a=6.2831853f*i/80.0f;
@@ -220,16 +359,30 @@ void drawInteriorVillage(){
         const float angle=6.2831853f*i/6.0f;
         const float x=std::sin(angle)*HomeRadius,z=plazaZ+std::cos(angle)*HomeRadius;
         drawWinterCabin(x,z,angle+3.1415926f);
-        // Pale stone pavers lead each doorway into the central square.
-        for(int step=0;step<10;++step){
-            const float r=6.28f+step*.25f;
-            drawRotated(box,{std::sin(angle)*r,.012f,plazaZ+std::cos(angle)*r},
-                        {.62f,.025f,.34f},{.67f,.75f,.81f},angle);
+        // A narrow, continuous stone path joins the square to each doorway.
+        const float pathStart=6.08f, pathEnd=8.30f, pathMiddle=(pathStart+pathEnd)*.5f;
+        drawRotated(box,{std::sin(angle)*pathMiddle,.012f,plazaZ+std::cos(angle)*pathMiddle},
+                    {1.10f,.035f,pathEnd-pathStart},{.43f,.47f,.48f},angle);
+        for(int step=0;step<7;++step){
+            const float r=pathStart+.17f+step*.31f;
+            for(int row=-1;row<=1;++row){
+                const float lateral=row*.34f;
+                const float px=std::sin(angle)*r+std::cos(angle)*lateral;
+                const float pz=plazaZ+std::cos(angle)*r-std::sin(angle)*lateral;
+                const glm::vec3 shade=((step+row)&1)?glm::vec3(.65f,.69f,.69f):glm::vec3(.59f,.64f,.65f);
+                drawRotated(box,{px,.038f,pz},{.31f,.028f,.28f},shade,angle);
+            }
         }
     }
 
     // One giant evergreen stands at the exact center of the round square.
     constexpr float treeX = 0.0f, treeZ = plazaZ, treeScale = 2.9f;
+    const glm::mat4 originalVillageTransform=villageTransform;
+    if(!state.firstPerson){
+        villageTransform=glm::translate(villageTransform,glm::vec3(treeX,0,treeZ));
+        villageTransform=glm::scale(villageTransform,glm::vec3(1.20f,1.35f,1.20f));
+        villageTransform=glm::translate(villageTransform,glm::vec3(-treeX,0,-treeZ));
+    }
     draw(cylinder,{treeX,.23f,treeZ},{.40f,.46f,.40f},{.26f,.15f,.10f});
     // Layered boughs form a fuller evergreen like the illuminated reference tree.
     for(int layer=0;layer<7;++layer){
@@ -237,21 +390,35 @@ void drawInteriorVillage(){
         draw(cone,{treeX,.85f+t*4.9f,treeZ},
              {2.35f-t*1.72f,1.55f-t*.48f,2.35f-t*1.72f},
              glm::mix(glm::vec3(.035f,.20f,.12f),glm::vec3(.10f,.37f,.20f),t));
+        const float radius=2.35f-t*1.72f, base=.85f+t*4.9f-(1.55f-t*.48f)*.5f;
+        draw(disk,{treeX,base+.006f,treeZ},{2.0f*radius,.012f,2.0f*radius},
+             glm::mix(glm::vec3(.045f,.21f,.12f),glm::vec3(.10f,.34f,.19f),t));
     }
+    auto treeSurfaceRadius=[](float y){
+        float radius=0.0f;
+        for(int layer=0;layer<7;++layer){
+            const float t=float(layer)/6.0f;
+            const float cy=.85f+t*4.9f, h=1.55f-t*.48f, r=2.35f-t*1.72f;
+            const float base=cy-h*.5f, tip=cy+h*.5f;
+            if(y>=base && y<=tip) radius=glm::max(radius,r*(tip-y)/h);
+        }
+        return glm::max(.02f,radius*.988f);
+    };
     const glm::vec3 ornaments[]={{.96f,.16f,.12f},{1.0f,.72f,.18f},{.22f,.55f,.95f},{.88f,.22f,.43f}};
     for (int i = 0; i < 28; ++i) {
         const float t = float(i) / 27.0f;
         const float angle = t * 8.0f * glm::pi<float>();
-        const float y = .55f + t * 5.3f;
-        const float radius = 1.99f * (1.0f - t * .68f);
+        const float y = .40f + t * 5.65f;
+        const float radius = treeSurfaceRadius(y);
         draw(sphere,{treeX + std::cos(angle)*radius,y,treeZ + std::sin(angle)*radius},
              {.105f,.105f,.105f},ornaments[i % 4]);
     }
     const glm::vec3 lightColors[]={{1.0f,.82f,.38f},{.35f,.78f,1.0f},{1.0f,.42f,.28f}};
     for(int i=0;i<36;++i){
         const float t=float(i)/35.0f, angle=t*12.0f*3.1415926f;
-        const float radius=2.05f*(1.0f-.68f*t);
-        draw(sphere,{treeX+std::cos(angle)*radius,.62f+t*5.9f,treeZ+std::sin(angle)*radius},
+        const float y=.38f+t*5.70f;
+        const float radius=treeSurfaceRadius(y);
+        draw(sphere,{treeX+std::cos(angle)*radius,y,treeZ+std::sin(angle)*radius},
              {.065f,.065f,.065f},lightColors[i%3]);
     }
     // A bright golden topper is visible from all directions.
@@ -260,23 +427,53 @@ void drawInteriorVillage(){
         drawRotated(box,{treeX,6.55f,treeZ},{.50f,.065f,.065f},
                     {1.0f,.78f,.25f},3.1415926f*i/4.0f);
     draw(sphere,{treeX,6.55f,treeZ},{.15f,.15f,.15f},{1.0f,.83f,.38f});
+    villageTransform=originalVillageTransform;
     const glm::vec3 presents[]={{.72f,.13f,.12f},{.13f,.43f,.24f},{.94f,.70f,.26f}};
+    const float giftRadius=state.firstPerson?Village::InnerGiftRadius:Village::ExteriorGiftRadius;
     for(int i=0;i<6;++i){
         const float a=6.2831853f*i/6.0f;
-        draw(box,{std::sin(a)*2.35f,.18f,treeZ+std::cos(a)*2.35f},
+        draw(box,{std::sin(a)*giftRadius,.18f,treeZ+std::cos(a)*giftRadius},
              {.42f,.36f,.42f},presents[i%3]);
-        draw(box,{std::sin(a)*2.35f,.375f,treeZ+std::cos(a)*2.35f},
+        draw(box,{std::sin(a)*giftRadius,.375f,treeZ+std::cos(a)*giftRadius},
              {.46f,.035f,.08f},{.96f,.83f,.55f});
+        draw(box,{std::sin(a)*giftRadius,.378f,treeZ+std::cos(a)*giftRadius},
+             {.08f,.038f,.46f},{.96f,.83f,.55f});
+        const float gx=std::sin(a)*giftRadius,gz=treeZ+std::cos(a)*giftRadius;
+        for(float side:{-.212f,.212f}){
+            draw(box,{gx+side,.18f,gz},{.012f,.36f,.08f},{.96f,.83f,.55f});
+            draw(box,{gx,.18f,gz+side},{.08f,.36f,.012f},{.96f,.83f,.55f});
+        }
+        draw(sphere,{gx-.07f,.42f,gz},{.12f,.065f,.09f},{.96f,.83f,.55f});
+        draw(sphere,{gx+.07f,.42f,gz},{.12f,.065f,.09f},{.96f,.83f,.55f});
     }
     // Six small benches make the broad circular plaza feel like a gathering place.
     for(int i=0;i<6;++i){
+        if(i==0) continue;
         const float a=6.2831853f*(i+.5f)/6.0f;
         drawBench(std::sin(a)*Village::BenchRadius,plazaZ+std::cos(a)*Village::BenchRadius,a+3.1415926f);
     }
     // Pairs of lanterns mark the entrances to the open central square.
     for(int i=0;i<6;++i){
+        if(i==0) continue;
         const float a=6.2831853f*(i+.5f)/6.0f;
         drawLantern(std::sin(a)*Village::PlazaLampRadius,plazaZ+std::cos(a)*Village::PlazaLampRadius);
+    }
+    // Festive light strings hang high above the paths between neighbouring homes.
+    const glm::vec3 bulbs[]={{1.0f,.74f,.29f},{.95f,.23f,.19f},{.92f,.84f,.56f},{.28f,.65f,.38f}};
+    for(int side=0;side<6;++side){
+        const float a=6.2831853f*side/6.0f, b=6.2831853f*(side+1)/6.0f;
+        const glm::vec2 start(std::sin(a)*8.05f,plazaZ+std::cos(a)*8.05f);
+        const glm::vec2 end(std::sin(b)*8.05f,plazaZ+std::cos(b)*8.05f);
+        glm::vec3 previous(0.0f);
+        for(int i=0;i<=12;++i){
+            const float t=float(i)/12.0f;
+            const glm::vec2 p=glm::mix(start,end,t);
+            const float h=2.65f-.38f*std::sin(3.1415926f*t);
+            const glm::vec3 wirePoint(p.x,h+.025f,p.y);
+            if(i>0) drawLightWire(previous,wirePoint);
+            previous=wirePoint;
+            draw(sphere,{p.x,h,p.y},{.07f,.07f,.07f},bulbs[(i+side)%4]);
+        }
     }
 
     // A continuous circular railway frames the village and carries a moving train.
@@ -285,40 +482,118 @@ void drawInteriorVillage(){
 
     // A simple covered stop sits just inside the near side of the railway.
     const float stationX=Village::StationX, stationZ=Village::StationZ;
+    const float stationYaw=Village::StationYaw;
+    const float pathStart=6.0f, pathEnd=11.55f;
+    const float pathMid=(pathStart+pathEnd)*.5f;
+    drawRotated(box,{std::sin(stationYaw)*pathMid,.012f,plazaZ+std::cos(stationYaw)*pathMid},
+                {1.10f,.035f,pathEnd-pathStart},{.43f,.47f,.48f},stationYaw);
+    for(int i=0;i<18;++i) for(int j=-1;j<=1;++j){
+        const float r=pathStart+.17f+i*.31f, side=j*.34f;
+        const glm::vec3 shade=((i+j)&1)?glm::vec3(.65f,.69f,.69f):glm::vec3(.59f,.64f,.65f);
+        drawRotated(box,{std::sin(stationYaw)*r+std::cos(stationYaw)*side,.038f,
+                    plazaZ+std::cos(stationYaw)*r-std::sin(stationYaw)*side},
+                    {.31f,.028f,.28f},shade,stationYaw);
+    }
+    for(float side:{-1.25f,1.25f}) {
+        const float r=8.5f;
+        drawLantern(std::sin(stationYaw)*r+std::cos(stationYaw)*side,
+                    plazaZ+std::cos(stationYaw)*r-std::sin(stationYaw)*side);
+    }
+    const glm::mat4 beforeStation=villageTransform;
+    villageTransform=glm::translate(villageTransform,glm::vec3(stationX,0,stationZ));
+    villageTransform=glm::rotate(villageTransform,stationYaw,glm::vec3(0,1,0));
+    villageTransform=glm::translate(villageTransform,glm::vec3(-stationX,0,-stationZ));
     draw(box,{stationX,.12f,stationZ},{2.5f,.22f,.72f},{.70f,.77f,.81f});
     for(float x:{-1.05f,1.05f}) for(float z:{-.47f,.43f})
         draw(box,{stationX+x,.86f,stationZ+z},{.10f,1.55f,.10f},{.35f,.22f,.15f});
     draw(box,{stationX,1.64f,stationZ-.02f},{2.45f,.16f,1.18f},{.44f,.24f,.17f});
     draw(box,{stationX,1.91f,stationZ-.02f},{2.25f,.05f,1.02f},{.88f,.93f,.97f});
     draw(box,{stationX,1.28f,stationZ-.53f},{.92f,.28f,.07f},{.18f,.29f,.38f});
+    glm::vec3 previousStationWire(0.0f);
+    for(int i=0;i<13;++i){
+        const float x=stationX-1.08f+i*.18f;
+        const float sag=.10f*std::sin(3.1415926f*i/12.0f);
+        const glm::vec3 wirePoint(x,1.605f-sag,stationZ-.64f);
+        if(i>0) drawLightWire(previousStationWire,wirePoint);
+        previousStationWire=wirePoint;
+        draw(sphere,{x,1.58f-sag,stationZ-.64f},{.07f,.07f,.07f},bulbs[i%4]);
+    }
+    // A wreath is attached to the station sign, above the entrance.
+    for(int i=0;i<12;++i){
+        const float a=6.2831853f*i/12.0f;
+        draw(sphere,{stationX+.14f*std::cos(a),1.29f+.14f*std::sin(a),stationZ-.58f},
+             {.075f,.075f,.04f},{.06f,.31f,.15f});
+    }
+    draw(sphere,{stationX,1.15f,stationZ-.60f},{.09f,.06f,.04f},{.78f,.08f,.08f});
+    villageTransform=beforeStation;
 
     // Lanterns and trees mark the outside edge without closing the open square.
     for (int i=0;i<8;++i) {
         const float angle = 6.2831853f*i/8.0f;
         drawLantern(std::sin(angle)*Village::OuterLampRadius,plazaZ+std::cos(angle)*Village::OuterLampRadius);
-        drawWinterTree(std::sin(angle)*Village::OuterTreeRadius,plazaZ+std::cos(angle)*Village::OuterTreeRadius,.82f);
+        drawWinterTree(std::sin(angle)*Village::OuterTreeRadius,plazaZ+std::cos(angle)*Village::OuterTreeRadius,.62f);
+    }
+    if(!state.firstPerson) for(int i=1;i<6;++i){
+        const float angle=6.2831853f*i/6.0f+Village::ExtraTreeAngleOffset;
+        drawWinterTree(std::sin(angle)*Village::ExtraTreeRadius,plazaZ+std::cos(angle)*Village::ExtraTreeRadius,.80f);
+    }
+}
+void drawSnowGlobeBase() {
+    const glm::vec3 blue(.24f,.095f,.045f), deepBlue(.12f,.045f,.025f);
+    const glm::vec3 silver(.39f,.19f,.095f), white(.96f,.93f,.84f);
+    draw(winterBase,{0,0,0},{1,1,1},blue);
+    draw(disk,{0,-2.04f,0},{10.30f,.035f,10.30f},deepBlue);
+    draw(disk,{0,-.335f,0},{9.92f,.045f,9.92f},deepBlue);
+    draw(disk,{0,-.385f,0},{9.96f,.025f,9.96f},silver);
+    draw(disk,{0,-1.965f,0},{10.48f,.035f,10.48f},silver);
+
+    // Six-point snowflakes sit on the curved surface, with smaller branch tips.
+    for(int i=0;i<10;++i){
+        const float around=6.2831853f*i/10.0f;
+        const float x=std::sin(around)*5.05f,z=std::cos(around)*5.05f;
+        auto stroke=[&](glm::vec2 local,float angle,float length,float thickness){
+            glm::mat4 m=glm::translate(villageTransform,glm::vec3(x,-1.18f,z));
+            m=glm::rotate(m,around,glm::vec3(0,1,0));
+            m=glm::translate(m,glm::vec3(local.x,local.y,-.205f*local.y));
+            m=glm::rotate(m,angle,glm::vec3(0,0,1));
+            m=glm::scale(m,glm::vec3(length,thickness,.045f));
+            glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,GL_FALSE,glm::value_ptr(m));
+            glUniform3fv(glGetUniformLocation(program,"uColor"),1,glm::value_ptr(white));
+            box.draw();
+        };
+        for(int arm=0;arm<6;++arm){
+            const float a=6.2831853f*arm/6.0f;
+            const glm::vec2 d(std::cos(a),std::sin(a));
+            stroke(d*.23f,a,.46f,.035f);
+            for(float distance:{.18f,.30f,.39f}) for(float sign:{-1.0f,1.0f}){
+                const float branchAngle=a+sign*.85f;
+                const glm::vec2 branch(std::cos(branchAngle),std::sin(branchAngle));
+                const float length=distance>.35f?.10f:.15f;
+                stroke(d*distance+branch*(length*.5f),branchAngle,length,.023f);
+            }
+        }
+        draw(sphere,{x,-1.18f,z},{.075f,.075f,.075f},white);
     }
 }
 void renderScene(const glm::mat4& view,const glm::mat4& proj,const glm::vec3& eye){glUseProgram(program);glUniformMatrix4fv(glGetUniformLocation(program,"uView"),1,GL_FALSE,glm::value_ptr(view));glUniformMatrix4fv(glGetUniformLocation(program,"uProjection"),1,GL_FALSE,glm::value_ptr(proj));glUniform3fv(glGetUniformLocation(program,"uCameraPosition"),1,glm::value_ptr(eye));glUniform3f(glGetUniformLocation(program,"uLightDirection"),-0.4f,-1.0f,-0.3f);glUniform1f(glGetUniformLocation(program,"uAmbient"),state.night?.12f:.35f);glUniform1f(glGetUniformLocation(program,"uAlpha"),1.0f);
  if(state.firstPerson)drawInteriorVillage();
  if(!state.firstPerson){
   draw(disk,{0,-.225f,0},{9.4f,.18f,9.4f},{.84f,.91f,1});
-  draw(disk,{0,-.79f,0},{10.4f,.95f,10.4f},{.27f,.18f,.13f});
-  draw(disk,{0,-1.31f,0},{10.0f,.16f,10.0f},{.52f,.32f,.18f});
+  drawSnowGlobeBase();
   villageTransform=glm::scale(glm::mat4(1.0f),glm::vec3(Village::ExteriorScale));
   villageTransform=glm::translate(villageTransform,glm::vec3(0,0,-Village::PlazaCenterZ));
   drawInteriorVillage();
   villageTransform=glm::mat4(1.0f);
  }
  // Hide the snowman body when the camera is at its eye level.
- if(!state.firstPerson){draw(sphere,state.snowmanPosition+glm::vec3(.35f,.12f,1.55f),{.204f,.165f,.174f},{.94f,.97f,1}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.273f,1.55f),{.144f,.126f,.129f},{.97f,.99f,1}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.384f,1.55f),{.096f,.096f,.096f},{.98f,.99f,1});}
+ if(!state.firstPerson){draw(sphere,state.snowmanPosition+glm::vec3(.35f,.12f,1.55f),{.204f,.165f,.174f},{.94f,.97f,1}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.273f,1.55f),{.144f,.126f,.129f},{.97f,.99f,1}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.384f,1.55f),{.096f,.096f,.096f},{.98f,.99f,1}); draw(sphere,state.snowmanPosition+glm::vec3(.32f,.405f,1.635f),{.014f,.014f,.014f},{.025f,.025f,.03f}); draw(sphere,state.snowmanPosition+glm::vec3(.38f,.405f,1.635f),{.014f,.014f,.014f},{.025f,.025f,.03f}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.377f,1.65f),{.022f,.018f,.055f},{.95f,.35f,.06f}); draw(cylinder,state.snowmanPosition+glm::vec3(.35f,.465f,1.55f),{.13f,.025f,.13f},{.08f,.04f,.045f}); draw(cylinder,state.snowmanPosition+glm::vec3(.35f,.505f,1.55f),{.085f,.07f,.085f},{.08f,.04f,.045f}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.27f,1.67f),{.018f,.018f,.018f},{.03f,.03f,.04f}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.18f,1.71f),{.018f,.018f,.018f},{.03f,.03f,.04f}); draw(sphere,state.snowmanPosition+glm::vec3(.35f,.11f,1.72f),{.018f,.018f,.018f},{.03f,.03f,.04f}); draw(disk,state.snowmanPosition+glm::vec3(.35f,.541f,1.55f),{.17f,.008f,.17f},{.08f,.04f,.045f}); draw(disk,state.snowmanPosition+glm::vec3(.35f,.479f,1.55f),{.26f,.008f,.26f},{.08f,.04f,.045f});}
  RenderContext ctx{program,&view,&proj,eye};Wonwoo::render(ctx,state);Harim::render(ctx,state);
- // translucent-looking dome shell, baseline alpha blend; depth writes off for shell
- if(state.domeVisible && !state.firstPerson){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);glm::mat4 domeModel=glm::scale(glm::mat4(1.0f),glm::vec3(5.0f));glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,GL_FALSE,glm::value_ptr(domeModel));glUniform3f(glGetUniformLocation(program,"uColor"),.55f,.82f,.95f);glUniform1f(glGetUniformLocation(program,"uAlpha"),state.domeAlpha);hemisphere.draw();glDepthMask(GL_TRUE);glDisable(GL_BLEND);}
 }
 }
 int main(){if(!glfwInit()){std::cerr<<"GLFW init failed\n";return -1;}glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);GLFWwindow* w=glfwCreateWindow(width,height,"SnowDome Base",nullptr,nullptr);if(!w){glfwTerminate();return -1;}glfwMakeContextCurrent(w);glewExperimental=GL_TRUE;if(glewInit()!=GLEW_OK){glfwDestroyWindow(w);glfwTerminate();return -1;}glGetError();glfwSetKeyCallback(w,keyCallback);glfwSetMouseButtonCallback(w,mouseButton);glfwSetCursorPosCallback(w,cursor);glfwSetScrollCallback(w,scroll);glfwSetFramebufferSizeCallback(w,framebuffer);glEnable(GL_DEPTH_TEST);try{program=loadProgram("shaders/scene.vert","shaders/scene.frag");buildMeshes();Harim::initialize(state);Wonwoo::initialize(state);}catch(const std::exception& e){std::cerr<<e.what()<<"\n";glfwTerminate();return -1;}
- double last=glfwGetTime();while(!glfwWindowShouldClose(w)){double now=glfwGetTime();state.deltaTime=float(now-last);state.timeSeconds=float(now);last=now;Harim::update(state,state.deltaTime);Wonwoo::update(state,state.deltaTime);if(state.autoTour && !state.firstPerson)camera.yaw+=state.deltaTime*.25f;glm::vec3 eye{camera.distance*cos(camera.pitch)*sin(camera.yaw),camera.distance*sin(camera.pitch)+1,camera.distance*cos(camera.pitch)*cos(camera.yaw)};glm::vec3 target{0,.3f,0};if(state.firstPerson){eye=state.snowmanPosition+glm::vec3(.35f,.384f+state.jumpHeight,1.55f);target=eye+glm::vec3(std::cos(state.firstPersonPitch)*std::cos(state.firstPersonYaw),std::sin(state.firstPersonPitch),std::cos(state.firstPersonPitch)*std::sin(state.firstPersonYaw));}glm::mat4 view=glm::lookAt(eye,target,{0,1,0}),proj=glm::perspective(glm::radians(45.0f),float(width)/height,.1f,100.0f);glClearColor(state.night?.025f:.42f,state.night?.04f:.62f,state.night?.1f:.82f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);renderScene(view,proj,eye);glfwSwapBuffers(w);glfwPollEvents();}Harim::shutdown();glDeleteProgram(program);glfwDestroyWindow(w);glfwTerminate();return 0;}
+ double last=glfwGetTime();while(!glfwWindowShouldClose(w)){double now=glfwGetTime();state.deltaTime=float(now-last);state.timeSeconds=float(now);last=now;Harim::update(state,state.deltaTime);Wonwoo::update(state,state.deltaTime);if(state.autoTour && !state.firstPerson)camera.yaw+=state.deltaTime*.25f;glm::vec3 eye{camera.distance*cos(camera.pitch)*sin(camera.yaw),camera.distance*sin(camera.pitch)+1,camera.distance*cos(camera.pitch)*cos(camera.yaw)};glm::vec3 target{0,.3f,0};if(state.firstPerson){eye=state.snowmanPosition+glm::vec3(.35f,.82f+state.jumpHeight,1.55f);target=eye+glm::vec3(std::cos(state.firstPersonPitch)*std::cos(state.firstPersonYaw),std::sin(state.firstPersonPitch),std::cos(state.firstPersonPitch)*std::sin(state.firstPersonYaw));}glm::mat4 view=glm::lookAt(eye,target,{0,1,0}),proj=glm::perspective(glm::radians(45.0f),float(width)/height,.1f,100.0f);glClearColor(state.night?.025f:.42f,state.night?.04f:.62f,state.night?.1f:.82f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);renderScene(view,proj,eye);glfwSwapBuffers(w);glfwPollEvents();}Harim::shutdown();glDeleteProgram(program);glfwDestroyWindow(w);glfwTerminate();return 0;}
+
+
 
 
 

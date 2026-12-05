@@ -5,9 +5,20 @@
 
 namespace Village {
 constexpr float PlazaCenterZ = -2.2f;
+constexpr float HomeRadius = 6.4f;
+constexpr float BenchRadius = 3.65f;
+constexpr float PlazaLampRadius = 4.8f;
+constexpr float OuterLampRadius = 8.0f;
+constexpr float OuterTreeRadius = 11.2f;
+constexpr float StationX = 2.2f;
+constexpr float StationZ = 5.55f;
 constexpr float TrainRadius = 9.1f;
 constexpr float TrainAngularSpeed = 0.12f;
-constexpr float TrainDeckHeight = 0.72f;
+constexpr float TrainDeckHeight = 0.38f;
+constexpr float TrainRoofHeight = 1.32f;
+constexpr float TrainCarSpacing = 0.19f;
+constexpr float TrainCarHalfLength = 0.72f;
+constexpr float TrainCarHalfWidth = 0.48f;
 }
 
 struct SceneState {

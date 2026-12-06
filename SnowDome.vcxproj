@@ -169,8 +169,12 @@ glfw3.lib %(AdditionalOptions)</AdditionalOptions>
     <None Include="shaders\scene.vert" />
     <None Include="shaders\cabin.vert" />
     <None Include="shaders\cabin.frag" />
-    <None Include="assets\christmas-room-soft-v2.png" />
-    <None Include="assets\christmas-modern-room.png" />
+    <None Include="assets\room-nordic-v3.png" />
+    <None Include="assets\room-pink-v3.png" />
+    <None Include="assets\room-vintage-v3.png" />
+    <None Include="assets\room-bakery-v3.png" />
+    <None Include="assets\room-blue-v3.png" />
+    <None Include="assets\room-workshop-v3.png" />
   </ItemGroup>
   <ItemDefinitionGroup>
     <PostBuildEvent>

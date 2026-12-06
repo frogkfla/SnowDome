@@ -733,9 +733,9 @@ in vec3 world;out vec4 color;
 uniform vec3 eye;uniform float opacity;uniform float night;uniform vec3 domeCenter;uniform int insideDome;
 uniform sampler2D sceneCopy;uniform vec4 viewport;uniform mat4 view;
 uniform float frost;uniform vec4 brush[32];uniform int canRefract;
-float hash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
-float noise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
-return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float domeNoiseHash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+float domeNoise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+return mix(mix(mix(domeNoiseHash(i),domeNoiseHash(i+vec3(1,0,0)),f.x),mix(domeNoiseHash(i+vec3(0,1,0)),domeNoiseHash(i+vec3(1,1,0)),f.x),f.y),mix(mix(domeNoiseHash(i+vec3(0,0,1)),domeNoiseHash(i+vec3(1,0,1)),f.x),mix(domeNoiseHash(i+vec3(0,1,1)),domeNoiseHash(i+vec3(1,1,1)),f.x),f.y),f.z);}
 void main(){
  vec3 N=normalize(world-domeCenter), V=normalize(eye-world);
  if(insideDome!=0) N=-N;
@@ -753,7 +753,7 @@ void main(){
  float edge=smoothstep(.15,.95,1.0-nv);
  vec2 shift=distortion*.027*edge*clamp(opacity/.22,0.0,1.0);
  vec3 refracted=texture(sceneCopy,clamp(uv+shift,vec2(.002),vec2(.998))).rgb;
- float crystal=noise3(N*76.0), branches=noise3(N*23.0+vec3(crystal*1.8));
+ float crystal=domeNoise(N*76.0), branches=domeNoise(N*23.0+vec3(crystal*1.8));
  float rim=pow(1.0-clamp(nv,0.0,1.0),.7);
  float ice=frost*smoothstep(.31,.79,rim+.19*(branches-.5))*smoothstep(.28,.82,crystal*.65+branches*.35);
  float wiped=0.0;for(int i=0;i<32;i++) wiped=max(wiped,brush[i].w*(1.0-smoothstep(.045,.15,distance(N,brush[i].xyz))));

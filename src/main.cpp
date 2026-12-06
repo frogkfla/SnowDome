@@ -16,7 +16,7 @@ namespace {
 struct Camera { float yaw=0.72f,pitch=0.28f,distance=16.0f; bool dragging=false; double x=0,y=0; } camera;
 SceneState state;
 glm::vec3 exteriorSnowmanPosition{0.0f};
-GLuint program=0; Mesh box,sphere,cylinder,cone,hemisphere,disk,plazaStones,cabinRoof,winterBase;
+GLuint program=0; Mesh box,softBox,sphere,cylinder,cone,foliage,ribbon,hemisphere,disk,plazaStones,cabinRoof,winterBase;
 int width=1000,height=720;
 glm::mat4 villageTransform(1.0f);
 void draw(const Mesh& m,glm::vec3 pos,glm::vec3 scale,glm::vec3 color){glm::mat4 model=glm::translate(villageTransform,pos);model=glm::scale(model,scale);glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,GL_FALSE,glm::value_ptr(model));glUniform3fv(glGetUniformLocation(program,"uColor"),1,glm::value_ptr(color));m.draw();}
@@ -50,8 +50,58 @@ void scroll(GLFWwindow*,double,double y){camera.distance=glm::clamp(camera.dista
 void framebuffer(GLFWwindow*,int w,int h){width=w;height=std::max(1,h);glViewport(0,0,w,height);}
 void buildMeshes(){
     box.upload(Geometry::makeBox()); sphere.upload(Geometry::makeUvSphere());
+    // Rounded edges share the same outer dimensions as the original box.
+    std::vector<Vertex> rounded;
+    const float grid[]={-.5f,-.44f,.44f,.5f};
+    for(int axis=0;axis<3;++axis) for(int sign:{-1,1}) {
+        const int u=(axis+1)%3,v=(axis+2)%3;
+        auto point=[&](float a,float b){
+            glm::vec3 p(0.f);p[axis]=.5f*sign;p[u]=a;p[v]=b;
+            const glm::vec3 core=glm::clamp(p,glm::vec3(-.44f),glm::vec3(.44f));
+            const glm::vec3 n=glm::normalize(p-core);
+            return Vertex{core+n*.06f,n,{a+.5f,b+.5f}};
+        };
+        for(int i=0;i<3;++i) for(int j=0;j<3;++j){
+            const Vertex a=point(grid[i],grid[j]),b=point(grid[i+1],grid[j]);
+            const Vertex c=point(grid[i+1],grid[j+1]),d=point(grid[i],grid[j+1]);
+            if(sign>0) rounded.insert(rounded.end(),{a,b,c,a,c,d});
+            else rounded.insert(rounded.end(),{a,c,b,a,d,c});
+        }
+    }
+    softBox.upload(rounded);
     cylinder.upload(Geometry::makeCylinder()); cone.upload(Geometry::makeCone(64));
     hemisphere.upload(Geometry::makeHemisphere());
+    // Layered silhouettes give evergreen branches an irregular, softer outline.
+    std::vector<Vertex> foliageVertices;
+    constexpr int treeSegments=48, treeRings=12;
+    auto treePoint=[](int segment,int ring){
+        const float a=6.2831853f*segment/treeSegments;
+        const float t=float(ring)/treeRings;
+        const float scallop=1.0f+.055f*std::sin(a*7.f+float(ring)*.7f)+.025f*std::sin(a*13.f);
+        const float tier=.92f+.08f*std::cos(t*3.1415926f*8.f);
+        const float r=(1.f-t)*scallop*tier;
+        const glm::vec3 normal=glm::normalize(glm::vec3(std::cos(a),.48f,std::sin(a)));
+        return Vertex{{r*std::cos(a),t-.5f,r*std::sin(a)},normal,{float(segment)/treeSegments,t}};
+    };
+    for(int j=0;j<treeSegments;++j) for(int k=0;k<treeRings;++k){
+        const Vertex a=treePoint(j,k),b=treePoint(j+1,k),c=treePoint(j+1,k+1),d=treePoint(j,k+1);
+        foliageVertices.insert(foliageVertices.end(),{a,d,c,a,c,b});
+    }
+    foliage.upload(foliageVertices);
+    // Folded ribbon loops and two tapered hanging tails.
+    std::vector<Vertex> ribbonVertices;
+    auto ribbonTriangle=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c){
+        const glm::vec3 n(0,0,1);
+        const Vertex va{a,n,{0,0}},vb{b,n,{1,0}},vc{c,n,{.5f,1}};
+        ribbonVertices.insert(ribbonVertices.end(),{va,vb,vc,vc,vb,va});
+    };
+    for(float side:{-1.f,1.f}){
+        const glm::vec3 knot(0,0,.02f),outer(side*.28f,.12f,0),lower(side*.25f,-.10f,0);
+        ribbonTriangle(knot,outer,lower);
+        ribbonTriangle({side*.025f,-.035f,.015f},{side*.13f,-.07f,0},{side*.17f,-.30f,0});
+        ribbonTriangle({side*.025f,-.035f,.015f},{side*.17f,-.30f,0},{side*.04f,-.25f,0});
+    }
+    ribbon.upload(ribbonVertices);
     std::vector<Vertex> diskVertices;
     constexpr int slices=160;
     const Vertex topCenter{{0,.5f,0},{0,1,0},{.5f,.5f}};
@@ -114,11 +164,11 @@ void buildMeshes(){
 }
 void drawWinterTree(float x, float z, float scale) {
     draw(cylinder,{x,.40f*scale,z},{.18f*scale,.8f*scale,.18f*scale},{.30f,.19f,.12f});
-    draw(cone,{x,1.0f*scale,z},{.85f*scale,1.5f*scale,.85f*scale},{.07f,.31f,.18f});
-    draw(cone,{x,1.65f*scale,z},{.62f*scale,1.25f*scale,.62f*scale},{.09f,.39f,.23f});
+    draw(foliage,{x,1.0f*scale,z},{.85f*scale,1.5f*scale,.85f*scale},{.07f,.31f,.18f});
+    draw(foliage,{x,1.65f*scale,z},{.62f*scale,1.25f*scale,.62f*scale},{.09f,.39f,.23f});
     draw(cone,{x,2.12f*scale,z},{.40f*scale,.95f*scale,.40f*scale},{.91f,.96f,1.0f});
-    draw(cone,{x,1.34f*scale,z},{.69f*scale,.75f*scale,.69f*scale},{.08f,.35f,.19f});
-    draw(cone,{x,1.83f*scale,z},{.48f*scale,.57f*scale,.48f*scale},{.11f,.40f,.23f});
+    draw(foliage,{x,1.34f*scale,z},{.69f*scale,.75f*scale,.69f*scale},{.08f,.35f,.19f});
+    draw(foliage,{x,1.83f*scale,z},{.48f*scale,.57f*scale,.48f*scale},{.11f,.40f,.23f});
     for(int i=0;i<9;++i){
         float a=6.2831853f*i/9.0f;
         draw(sphere,{x+std::cos(a)*.53f*scale,1.14f*scale,z+std::sin(a)*.53f*scale},
@@ -141,7 +191,7 @@ void drawWinterCabin(float x, float z, float yaw) {
     };
     const glm::vec3 walls=(x<0)?glm::vec3(.47f,.25f,.17f):glm::vec3(.58f,.37f,.25f);
     const glm::vec3 trim(.23f,.13f,.09f), cream(.87f,.84f,.73f);
-    part(box,{0,.55f,0},{1.7f,1.1f,1.4f},walls);
+    part(softBox,{0,.55f,0},{1.7f,1.1f,1.4f},walls);
     part(cabinRoof,{0,1.43f,0},{2.05f,.72f,1.74f},{.34f,.19f,.15f});
     part(cabinRoof,{0,1.48f,0},{2.10f,.72f,1.79f},{.86f,.93f,.97f});
     part(box,{0,.06f,.04f},{1.78f,.12f,1.46f},{.29f,.23f,.20f});
@@ -154,6 +204,11 @@ void drawWinterCabin(float x, float z, float yaw) {
     part(box,{0,1.10f,-.70f},{1.78f,.07f,.09f},trim);
     for(float h:{.24f,.44f,.64f,.84f,1.04f})
         part(box,{0,h,.707f},{1.68f,.025f,.02f},{.34f,.20f,.14f});
+    for(float h:{.16f,.31f,.46f,.61f,.76f,.91f,1.06f}) {
+        part(box,{-.856f,h,0},{.015f,.018f,1.38f},{.38f,.22f,.14f});
+        part(box,{ .856f,h,0},{.015f,.018f,1.38f},{.38f,.22f,.14f});
+        part(box,{0,h,-.707f},{1.68f,.018f,.015f},{.38f,.22f,.14f});
+    }
     part(box,{0,.22f,.72f},{.34f,.55f,.05f},{.20f,.12f,.08f});
     part(box,{-.20f,.29f,.76f},{.055f,.58f,.06f},cream);
     part(box,{.20f,.29f,.76f},{.055f,.58f,.06f},cream);
@@ -207,10 +262,12 @@ void drawWinterCabin(float x, float z, float yaw) {
 void drawLantern(float x, float z) {
     draw(cylinder,{x,.43f,z},{.055f,.86f,.055f},{.22f,.23f,.27f});
     draw(box,{x,.96f,z},{.22f,.26f,.22f},state.houseLight?glm::vec3(1.0f,.78f,.38f):glm::vec3(.50f,.62f,.70f));
-    draw(box,{x,.80f,z},{.28f,.045f,.28f},{.24f,.23f,.22f});
+    draw(softBox,{x,.80f,z},{.28f,.045f,.28f},{.24f,.23f,.22f});
     for(float dx:{-.12f,.12f}) for(float dz:{-.12f,.12f})
         draw(box,{x+dx,.96f,z+dz},{.025f,.29f,.025f},{.24f,.23f,.22f});
-    draw(cone,{x,1.15f,z},{.18f,.15f,.18f},{.24f,.25f,.29f});
+    draw(cone,{x,1.15f,z},{.23f,.15f,.23f},{.24f,.25f,.29f});
+    draw(sphere,{x,1.245f,z},{.045f,.06f,.045f},{.55f,.40f,.22f});
+    draw(cylinder,{x,.055f,z},{.10f,.11f,.10f},{.24f,.23f,.22f});
     // Evergreen and a red ribbon brighten the existing lamp post.
     for(int i=0;i<8;++i){
         const float a=6.2831853f*i/8.0f;
@@ -231,7 +288,7 @@ void drawTrainWheel(float x, float y, float z, float yaw) {
 void drawBench(float x, float z, float yaw) {
     auto part=[&](glm::vec3 local,glm::vec3 size,glm::vec3 color){
         const float c=std::cos(yaw),s=std::sin(yaw);
-        drawRotated(box,{x+c*local.x+s*local.z,local.y,z-s*local.x+c*local.z},size,color,yaw);
+        drawRotated(softBox,{x+c*local.x+s*local.z,local.y,z-s*local.x+c*local.z},size,color,yaw);
     };
     const glm::vec3 wood(.48f,.27f,.15f), metal(.20f,.22f,.23f);
     for(float z:{-.14f,0.0f,.14f})
@@ -278,14 +335,16 @@ void drawTrain(float centerZ, float timeSeconds) {
             drawRotated(mesh,{x+c*local.x+s*local.z,local.y,z-s*local.x+c*local.z},size,color,yaw);
         };
         const float half=Village::TrainCarHalfLength;
-        part(box,{0,.30f,0},{half*2,.16f,.96f},green);
-        part(box,{0,.20f,0},{half*2+.08f,.10f,1.0f},darkGreen);
+        part(softBox,{0,.30f,0},{half*2,.16f,.96f},green);
+        part(softBox,{0,.20f,0},{half*2+.08f,.10f,1.0f},darkGreen);
         for(float side:{-.485f,.485f}) {
             part(box,{0,.37f,side},{half*1.85f,.035f,.025f},gold);
             part(box,{0,.24f,side},{half*1.85f,.025f,.025f},gold);
         }
         if(car==0){
-            part(box,{.25f,.65f,0},{.85f,.54f,.68f},green);
+            part(sphere,{.25f,.65f,0},{.51f,.29f,.35f},green);
+            for(float side:{-.33f,.33f})
+                part(box,{.25f,.62f,side},{.76f,.035f,.025f},gold);
             part(box,{-.43f,.78f,0},{.50f,.78f,.78f},green);
             part(box,{-.43f,1.18f,0},{.62f,.10f,.90f},roof);
             for(float side:{-.40f,.40f})
@@ -303,13 +362,13 @@ void drawTrain(float centerZ, float timeSeconds) {
             }
         } else {
             // The left side has an open middle entrance and a low step.
-            part(box,{0,1.25f,0},{1.50f,.12f,1.04f},roof);
-            part(box,{0,1.32f,0},{1.40f,.025f,.96f},{.81f,.88f,.88f});
+            part(softBox,{0,2.0f,0},{1.50f,.12f,1.04f},roof);
+            part(box,{0,2.07f,0},{1.40f,.025f,.96f},{.81f,.88f,.88f});
             for(float side:{-.50f,.50f})
-                part(box,{0,1.22f,side},{1.48f,.035f,.035f},gold);
+                part(box,{0,1.97f,side},{1.48f,.035f,.035f},gold);
             for(float side:{-.46f,.46f}) {
                 for(float along:{-.66f,.66f})
-                    part(box,{along,.78f,side},{.06f,.94f,.06f},darkGreen);
+                    part(box,{along,1.155f,side},{.06f,1.69f,.06f},darkGreen);
                 if(side>0.0f){
                     part(box,{0,.53f,side},{1.32f,.30f,.04f},green);
                     part(box,{0,.70f,side},{1.32f,.025f,.035f},gold);
@@ -322,6 +381,9 @@ void drawTrain(float centerZ, float timeSeconds) {
             for(float along:{-.66f,.66f})
                 part(box,{along,.53f,0},{.05f,.30f,.90f},green);
             part(box,{0,.49f,.25f},{.85f,.22f,.22f},{.48f,.22f,.14f});
+            part(box,{0,.65f,.36f},{.85f,.32f,.06f},{.43f,.19f,.12f});
+            for(float along:{-.38f,.38f})
+                part(sphere,{along,.73f,.40f},{.035f,.035f,.025f},gold);
         }
         for (float side : {-1.0f,1.0f}) for (float along : {-.46f,.46f}) {
             const glm::vec3 local(along,.22f,side*.51f);
@@ -341,7 +403,7 @@ void drawTrain(float centerZ, float timeSeconds) {
 }
 void drawInteriorVillage(){
     // A circular snowfield gives the village a finished, snow-globe silhouette.
-    if(state.firstPerson) draw(disk,{0,-.225f,0},{34.0f,.18f,34.0f},{.84f,.91f,.98f});
+    if(state.firstPerson) draw(disk,{0,-.45f,0},{34.0f,.18f,34.0f},{.84f,.91f,.98f});
     constexpr float plazaZ = Village::PlazaCenterZ;
     // A circular open square gathers the homes around the village's landmark.
     draw(disk,{0,-.005f,plazaZ},{12.4f,.02f,12.4f},{.76f,.85f,.93f});
@@ -387,7 +449,7 @@ void drawInteriorVillage(){
     // Layered boughs form a fuller evergreen like the illuminated reference tree.
     for(int layer=0;layer<7;++layer){
         const float t=float(layer)/6.0f;
-        draw(cone,{treeX,.85f+t*4.9f,treeZ},
+        draw(foliage,{treeX,.85f+t*4.9f,treeZ},
              {2.35f-t*1.72f,1.55f-t*.48f,2.35f-t*1.72f},
              glm::mix(glm::vec3(.035f,.20f,.12f),glm::vec3(.10f,.37f,.20f),t));
         const float radius=2.35f-t*1.72f, base=.85f+t*4.9f-(1.55f-t*.48f)*.5f;
@@ -405,28 +467,47 @@ void drawInteriorVillage(){
         return glm::max(.02f,radius*.988f);
     };
     const glm::vec3 ornaments[]={{.96f,.16f,.12f},{1.0f,.72f,.18f},{.22f,.55f,.95f},{.88f,.22f,.43f}};
-    for (int i = 0; i < 28; ++i) {
-        const float t = float(i) / 27.0f;
-        const float angle = t * 8.0f * glm::pi<float>();
+    for (int i = 0; i < 42; ++i) {
+        const float t = float(i) / 41.0f;
+        const float angle = i*2.399963f;
         const float y = .40f + t * 5.65f;
-        const float radius = treeSurfaceRadius(y);
-        draw(sphere,{treeX + std::cos(angle)*radius,y,treeZ + std::sin(angle)*radius},
-             {.105f,.105f,.105f},ornaments[i % 4]);
+        const float radius = treeSurfaceRadius(y)+.035f;
+        const glm::vec3 center(treeX+std::cos(angle)*radius,y,treeZ+std::sin(angle)*radius);
+        const float size=(i%3==0)? .125f:.105f;
+        draw(sphere,center,{size,size,size},ornaments[i % 4]);
+        draw(cylinder,center+glm::vec3(0,size*.88f,0),{.026f,.035f,.026f},{.88f,.65f,.24f});
+        draw(sphere,center+glm::vec3(-size*.35f,size*.35f,size*.76f),
+             {size*.20f,size*.27f,size*.10f},{1.f,.94f,.82f});
+    }
+    // Red velvet bows sit against the branches between the baubles.
+    for(int i=0;i<9;++i){
+        const float y=.95f+float(i%3)*1.35f;
+        const float a=6.2831853f*float(i)/9.f+.35f;
+        const float r=treeSurfaceRadius(y)+.045f;
+        const glm::vec3 center(treeX+std::cos(a)*r,y,treeZ+std::sin(a)*r);
+        const float yaw=1.5707963f-a;
+        drawRotated(ribbon,center,{1.f,1.f,1.f},{.72f,.025f,.04f},yaw);
+        drawRotated(softBox,center,{.07f,.08f,.05f},{.90f,.56f,.18f},yaw);
     }
     const glm::vec3 lightColors[]={{1.0f,.82f,.38f},{.35f,.78f,1.0f},{1.0f,.42f,.28f}};
+    glm::vec3 previousTreeLight(0.f);
     for(int i=0;i<36;++i){
         const float t=float(i)/35.0f, angle=t*12.0f*3.1415926f;
         const float y=.38f+t*5.70f;
-        const float radius=treeSurfaceRadius(y);
-        draw(sphere,{treeX+std::cos(angle)*radius,y,treeZ+std::sin(angle)*radius},
-             {.065f,.065f,.065f},lightColors[i%3]);
+        const float radius=treeSurfaceRadius(y)+.025f;
+        const glm::vec3 light(treeX+std::cos(angle)*radius,y,treeZ+std::sin(angle)*radius);
+        if(i>0) drawLightWire(previousTreeLight,light);
+        previousTreeLight=light;
+        glUniform1f(glGetUniformLocation(program,"stringBulbEmission"),state.houseLight?1.f:0.f);
+        draw(sphere,light,{.065f,.065f,.065f},lightColors[i%3]);
+        glUniform1f(glGetUniformLocation(program,"stringBulbEmission"),0.f);
     }
     villageTransform=originalVillageTransform;
     const glm::vec3 presents[]={{.72f,.13f,.12f},{.13f,.43f,.24f},{.94f,.70f,.26f}};
     const float giftRadius=state.firstPerson?Village::InnerGiftRadius:Village::ExteriorGiftRadius;
     for(int i=0;i<6;++i){
         const float a=6.2831853f*i/6.0f;
-        draw(box,{std::sin(a)*giftRadius,.18f,treeZ+std::cos(a)*giftRadius},
+        draw(softBox,{std::sin(a)*giftRadius,.18f,treeZ+std::cos(a)*giftRadius},
              {.42f,.36f,.42f},presents[i%3]);
         draw(box,{std::sin(a)*giftRadius,.375f,treeZ+std::cos(a)*giftRadius},
              {.46f,.035f,.08f},{.96f,.83f,.55f});
@@ -499,10 +580,10 @@ void drawInteriorVillage(){
     villageTransform=glm::translate(villageTransform,glm::vec3(stationX,0,stationZ));
     villageTransform=glm::rotate(villageTransform,stationYaw,glm::vec3(0,1,0));
     villageTransform=glm::translate(villageTransform,glm::vec3(-stationX,0,-stationZ));
-    draw(box,{stationX,.12f,stationZ},{2.5f,.22f,.72f},{.70f,.77f,.81f});
+    draw(softBox,{stationX,.12f,stationZ},{2.5f,.22f,.72f},{.70f,.77f,.81f});
     for(float x:{-1.05f,1.05f}) for(float z:{-.47f,.43f})
         draw(box,{stationX+x,.86f,stationZ+z},{.10f,1.55f,.10f},{.35f,.22f,.15f});
-    draw(box,{stationX,1.64f,stationZ-.02f},{2.45f,.16f,1.18f},{.44f,.24f,.17f});
+    draw(softBox,{stationX,1.64f,stationZ-.02f},{2.45f,.16f,1.18f},{.44f,.24f,.17f});
     draw(box,{stationX,1.91f,stationZ-.02f},{2.25f,.05f,1.02f},{.88f,.93f,.97f});
     draw(box,{stationX,1.28f,stationZ-.53f},{.92f,.28f,.07f},{.18f,.29f,.38f});
     glm::vec3 previousStationWire(0.0f);

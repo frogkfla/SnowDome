@@ -354,7 +354,7 @@ namespace {
             float a = time * Village::TrainAngularSpeed - i * Village::TrainCarSpacing;
             float x = std::sin(a) * Village::TrainRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::TrainRadius;
             if (i == 0) add({ x - .43f * std::cos(a),1.18f,z + .43f * std::sin(a) }, { .62f,.10f,.90f }, a, false, 2);
-            else add({ x,1.32f,z }, { 1.40f,.025f,.96f }, a, false, 2);
+            else add({ x,Village::TrainRoofHeight,z }, { 1.40f,.025f,.96f }, a, false, 2);
         }
         // Smaller horizontal surfaces use the same positions as the visible village.
         for(int i=0;i<6;++i){
@@ -371,16 +371,16 @@ namespace {
                 const float b=6.2831853f*(i+.5f)/6.f,byaw=b+3.1415926f;
                 const glm::vec3 bench(std::sin(b)*Village::BenchRadius,0,Village::PlazaCenterZ+std::cos(b)*Village::BenchRadius);
                 for(float z:{-.14f,0.f,.14f}) add(bench+glm::vec3(std::sin(byaw)*z,.23f,std::cos(byaw)*z),{1.18f,.08f,.12f},byaw,false,2);
-                add({std::sin(b)*Village::PlazaLampRadius,1.15f,Village::PlazaCenterZ+std::cos(b)*Village::PlazaLampRadius},{.18f,.15f,.18f},0,true,2);
+                add({std::sin(b)*Village::PlazaLampRadius,1.15f,Village::PlazaCenterZ+std::cos(b)*Village::PlazaLampRadius},{.23f,.15f,.23f},0,true,2);
             }
         }
         for(int i=0;i<8;++i){
             const float a=6.2831853f*i/8.f;
-            add({std::sin(a)*Village::OuterLampRadius,1.15f,Village::PlazaCenterZ+std::cos(a)*Village::OuterLampRadius},{.18f,.15f,.18f},0,true,2);
+            add({std::sin(a)*Village::OuterLampRadius,1.15f,Village::PlazaCenterZ+std::cos(a)*Village::OuterLampRadius},{.23f,.15f,.23f},0,true,2);
         }
         for(float side:{-1.25f,1.25f}){
             const float a=Village::StationYaw,r=8.5f;
-            add({std::sin(a)*r+std::cos(a)*side,1.15f,Village::PlazaCenterZ+std::cos(a)*r-std::sin(a)*side},{.18f,.15f,.18f},0,true,2);
+            add({std::sin(a)*r+std::cos(a)*side,1.15f,Village::PlazaCenterZ+std::cos(a)*r-std::sin(a)*side},{.23f,.15f,.23f},0,true,2);
         }
         if (surfaceSnow.size() != villageSurfaces.size()) surfaceSnow.assign(villageSurfaces.size(), 0.f);
     }
@@ -864,7 +864,10 @@ void main(){
   float cover=smoothstep(.005,.09,h);
   base=mix(base*vec3(.49,.62,.77),vec3(1.0),cover); snowMask=cover;
  }
- if(kind==2 && trailAmount>0.0) base=mix(base,vec3(.56,.70,.79),clamp(trailAmount*.78,0,.72));
+ if(kind==2 && trailAmount>0.0){
+  float compacted=clamp(trailAmount,0.0,1.0);
+  base=mix(base,base*vec3(.57,.68,.76),compacted*.72);
+ }
  // Fine procedural micro-normal detail, scaled by the actual snow cover.
  vec3 grainP=world*59.0;
  vec3 micro=vec3(sin(grainP.x+sin(grainP.z)),cos(grainP.y+grainP.x*.7),sin(grainP.z+cos(grainP.x)));
@@ -1016,6 +1019,15 @@ void main(){
             trailGrid[z * side + x] = Harim::snowTrailAmount(point);
         }
         std::vector<float> trailVertices(groundVertices.size());
+        auto sampleGrid=[&](const std::vector<float>& values,glm::vec2 uv){
+            const float fx=glm::clamp(uv.x*GroundGrid,0.f,float(GroundGrid));
+            const float fz=glm::clamp(uv.y*GroundGrid,0.f,float(GroundGrid));
+            const int x0=static_cast<int>(fx),z0=static_cast<int>(fz);
+            const int x1=glm::min(x0+1,GroundGrid),z1=glm::min(z0+1,GroundGrid);
+            const float tx=fx-x0,tz=fz-z0;
+            return glm::mix(glm::mix(values[z0*side+x0],values[z0*side+x1],tx),
+                            glm::mix(values[z1*side+x0],values[z1*side+x1],tx),tz);
+        };
         for (auto& vertex : groundVertices) {
             const int x = glm::clamp(int(vertex.uv.x * GroundGrid + .5f), 0, GroundGrid);
             const int z = glm::clamp(int(vertex.uv.y * GroundGrid + .5f), 0, GroundGrid);
@@ -1023,13 +1035,13 @@ void main(){
             const int zl = glm::max(0, z - 1), zr = glm::min(GroundGrid, z + 1);
             const float dx = (heights[z * side + xr] - heights[z * side + xl]) / ((xr - xl) * cell);
             const float dz = (heights[zr * side + x] - heights[zl * side + x]) / ((zr - zl) * cell);
-            vertex.position.y = -heights[z * side + x];
+            vertex.position.y = -sampleGrid(heights,vertex.uv);
             vertex.normal = glm::normalize(glm::vec3(dx, 1.0f, dz));
         }
         for (size_t i = 0; i < groundVertices.size(); ++i) {
             const int x = glm::clamp(int(groundVertices[i].uv.x * GroundGrid + .5f), 0, GroundGrid);
             const int z = glm::clamp(int(groundVertices[i].uv.y * GroundGrid + .5f), 0, GroundGrid);
-            trailVertices[i] = trailGrid[z * side + x];
+            trailVertices[i] = sampleGrid(trailGrid,groundVertices[i].uv);
         }
         GLint oldBuffer = 0; glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &oldBuffer);
         glBindBuffer(GL_ARRAY_BUFFER, surfaceVBO[2]);
@@ -1201,7 +1213,19 @@ void main(){
                 for(int i=0;i<=12;++i){float t=float(i)/12.f;glm::vec2 p=glm::mix(start,end,t);
                     fixture({p.x,2.65f-.38f*std::sin(3.1415926f*t),p.y},stringColors[(i+side)%4],.48f*strength,65.f);}
             }
-            for (int i = 0;i < 36;++i) { float t = float(i) / 35.f, a = t * 12.f * 3.1415926f, r = 2.05f * (1.f - .68f * t);glm::vec3 c = i % 3 == 0 ? glm::vec3(1.f, .82f, .38f) : i % 3 == 1 ? glm::vec3(.35f, .78f, 1.f) : glm::vec3(1.f, .42f, .28f);fixture({ std::cos(a) * r,.62f + t * 5.9f,Village::PlazaCenterZ + std::sin(a) * r }, c, strength * (.53f + .12f * std::sin(state.timeSeconds * 1.2f + i)), 82.f); }
+            for (int i = 0;i < 36;++i) {
+                const float t=float(i)/35.f,a=t*12.f*3.1415926f,y=.38f+t*5.70f;
+                float r=0.f;
+                for(int layer=0;layer<7;++layer){
+                    const float k=float(layer)/6.f,cy=.85f+k*4.9f,h=1.55f-k*.48f,base=cy-h*.5f,tip=cy+h*.5f;
+                    if(y>=base && y<=tip) r=glm::max(r,(2.35f-k*1.72f)*(tip-y)/h);
+                }
+                r=glm::max(.02f,r*.988f)+.025f;
+                glm::vec3 color=i%3==0?glm::vec3(1.f,.82f,.38f):i%3==1?glm::vec3(.35f,.78f,1.f):glm::vec3(1.f,.42f,.28f);
+                const float horizontal=state.firstPerson?1.f:1.20f,vertical=state.firstPerson?1.f:1.35f;
+                fixture({std::cos(a)*r*horizontal,y*vertical,Village::PlazaCenterZ+std::sin(a)*r*horizontal},color,
+                        strength*(.53f+.12f*std::sin(state.timeSeconds*1.2f+i)),82.f);
+            }
         }
         // Locomotive exhaust: puffs originate at the moving stack at emission time,
         // then remain in world space and trail behind the engine as they expand.

@@ -12,20 +12,306 @@
 #include <iostream>
 #include <vector>
 #include <stdexcept>
+#include <string>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <deque>
 #include <algorithm>
 #include <cmath>
 #include <windows.h>
+#include <mmsystem.h>
 #include <gdiplus.h>
 #pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "winmm.lib")
 
 namespace {
+// MCI can block while decoding MP3 files. Keep playback commands off the render thread.
+class AudioCommands {
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::deque<std::wstring> pending;
+    bool stopping=false;
+    std::thread worker;
+public:
+    AudioCommands():worker([this]{
+        for(;;){
+            std::wstring command;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                ready.wait(lock,[this]{return stopping || !pending.empty();});
+                if(pending.empty() && stopping) break;
+                command=std::move(pending.front());pending.pop_front();
+            }
+            mciSendStringW(command.c_str(),nullptr,0,nullptr);
+        }
+    }){}
+    ~AudioCommands(){
+        {std::lock_guard<std::mutex> lock(mutex);stopping=true;}
+        ready.notify_one();worker.join();
+    }
+    void send(const wchar_t* command){
+        {std::lock_guard<std::mutex> lock(mutex);pending.emplace_back(command);}
+        ready.notify_one();
+    }
+};
+AudioCommands& audioCommands(){static AudioCommands commands;return commands;}
+MCIERROR sendAudio(const wchar_t* command,wchar_t* result,UINT length,HWND callback){
+    // Opening devices and querying status need a result immediately.
+    if(result || wcsncmp(command,L"open ",5)==0)
+        return mciSendStringW(command,result,length,callback);
+    audioCommands().send(command);
+    return 0;
+}
+bool musicAvailable=false, musicMuted=false, switchSoundAvailable=false;
+bool fireplaceAvailable=false, fireplacePlaying=false;
+bool whistleAvailable=false;
+bool stoneStepAvailable=false;
+bool snowStepAvailable=false;
+void startSnowSteps(){
+    snowStepAvailable=sendAudio(L"open \"assets/snow-steps.mp3\" type mpegvideo alias snowSteps",nullptr,0,nullptr)==0;
+    if(snowStepAvailable) sendAudio(L"setaudio snowSteps volume to 160",nullptr,0,nullptr);
+    else std::cerr<<"Could not open snow footstep sound\n";
+}
+void startStoneStep(){
+    stoneStepAvailable=sendAudio(L"open \"assets/stone-step.mp3\" type mpegvideo alias stoneStep",nullptr,0,nullptr)==0;
+    if(stoneStepAvailable) sendAudio(L"setaudio stoneStep volume to 160",nullptr,0,nullptr);
+    else std::cerr<<"Could not open stone footstep sound\n";
+}
+void playStoneStep(){
+    if(!stoneStepAvailable) return;
+    sendAudio(L"stop stoneStep",nullptr,0,nullptr);
+    sendAudio(L"seek stoneStep to start",nullptr,0,nullptr);
+    sendAudio(L"play stoneStep",nullptr,0,nullptr);
+}
+bool onStonePath(glm::vec2 point){
+    point.y-=Village::PlazaCenterZ;
+    const float radius=glm::length(point);
+    if(radius<=6.2f) return true;
+    for(int i=0;i<6;++i){
+        const float a=6.2831853f*i/6.f;
+        const glm::vec2 direction(std::sin(a),std::cos(a));
+        const float along=glm::dot(point,direction);
+        const float across=std::abs(point.x*direction.y-point.y*direction.x);
+        if(along>=6.08f && along<=8.30f && across<=.55f) return true;
+    }
+    const glm::vec2 station(std::sin(Village::StationYaw),std::cos(Village::StationYaw));
+    const float along=glm::dot(point,station);
+    const float across=std::abs(point.x*station.y-point.y*station.x);
+    return along>=6.0f && along<=11.55f && across<=.55f;
+}
+bool trainSoundAvailable=false, trainSoundPlaying=false;
+bool windAvailable=false, windPlaying=false;
+void startWindSound(){
+    windAvailable=sendAudio(L"open \"assets/village-wind.mp3\" type mpegvideo alias villageWind",nullptr,0,nullptr)==0;
+    if(windAvailable) sendAudio(L"setaudio villageWind volume to 10",nullptr,0,nullptr);
+    else std::cerr<<"Could not open village wind sound\n";
+}
+void updateWindSound(bool active){
+    if(!windAvailable) return;
+    if(!active){
+        if(windPlaying) sendAudio(L"stop villageWind",nullptr,0,nullptr);
+        windPlaying=false; return;
+    }
+    if(windPlaying){
+        wchar_t mode[32]{};
+        if(sendAudio(L"status villageWind mode",mode,32,nullptr)!=0 || wcscmp(mode,L"stopped")!=0) return;
+    }
+    sendAudio(L"seek villageWind to start",nullptr,0,nullptr);
+    sendAudio(L"play villageWind",nullptr,0,nullptr);
+    windPlaying=true;
+}
+void startTrainSound(){
+    trainSoundAvailable=sendAudio(L"open \"assets/train-running.mp3\" type mpegvideo alias trainRunning",nullptr,0,nullptr)==0;
+    if(trainSoundAvailable) sendAudio(L"setaudio trainRunning volume to 100",nullptr,0,nullptr);
+    else std::cerr<<"Could not open train running sound\n";
+}
+void updateTrainSound(bool active){
+    if(!trainSoundAvailable) return;
+    if(!active){
+        if(trainSoundPlaying) sendAudio(L"stop trainRunning",nullptr,0,nullptr);
+        trainSoundPlaying=false; return;
+    }
+    if(trainSoundPlaying){
+        wchar_t mode[32]{};
+        if(sendAudio(L"status trainRunning mode",mode,32,nullptr)!=0 || wcscmp(mode,L"stopped")!=0) return;
+    }
+    sendAudio(L"seek trainRunning to start",nullptr,0,nullptr);
+    sendAudio(L"play trainRunning",nullptr,0,nullptr);
+    trainSoundPlaying=true;
+}
+void startTrainWhistle(){
+    whistleAvailable=sendAudio(L"open \"assets/train-whistle.mp3\" type mpegvideo alias trainWhistle",nullptr,0,nullptr)==0;
+    if(whistleAvailable) sendAudio(L"setaudio trainWhistle volume to 150",nullptr,0,nullptr);
+    else std::cerr<<"Could not open train whistle sound\n";
+}
+void playTrainWhistle(){
+    if(!whistleAvailable) return;
+    sendAudio(L"stop trainWhistle",nullptr,0,nullptr);
+    sendAudio(L"seek trainWhistle to start",nullptr,0,nullptr);
+    if(sendAudio(L"play trainWhistle",nullptr,0,nullptr)!=0) std::cerr<<"Could not play train whistle sound\n";
+}
+bool doorSoundAvailable=false;
+void startDoorSound(){
+    doorSoundAvailable=sendAudio(L"open \"assets/door-open.mp3\" type mpegvideo alias cabinDoor",nullptr,0,nullptr)==0;
+    if(doorSoundAvailable) sendAudio(L"setaudio cabinDoor volume to 70",nullptr,0,nullptr);
+    else std::cerr<<"Could not open door sound\n";
+}
+void playDoorSound(){
+    if(!doorSoundAvailable) return;
+    sendAudio(L"stop cabinDoor",nullptr,0,nullptr);
+    sendAudio(L"seek cabinDoor to start",nullptr,0,nullptr);
+    sendAudio(L"play cabinDoor",nullptr,0,nullptr);
+}
+void startFireplaceSound(){
+    fireplaceAvailable=sendAudio(L"open \"assets/fireplace.mp3\" type mpegvideo alias fireplace",nullptr,0,nullptr)==0;
+    if(fireplaceAvailable) sendAudio(L"setaudio fireplace volume to 100",nullptr,0,nullptr);
+    else std::cerr<<"Could not open fireplace sound\n";
+}
+void updateFireplaceSound(bool active){
+    if(!fireplaceAvailable) return;
+    if(!active){
+        if(fireplacePlaying) sendAudio(L"stop fireplace",nullptr,0,nullptr);
+        fireplacePlaying=false; return;
+    }
+    if(!fireplacePlaying){
+        sendAudio(L"seek fireplace to start",nullptr,0,nullptr);
+        sendAudio(L"play fireplace",nullptr,0,nullptr);
+        fireplacePlaying=true; return;
+    }
+    wchar_t mode[32]{};
+    if(sendAudio(L"status fireplace mode",mode,32,nullptr)==0 && wcscmp(mode,L"stopped")==0){
+        sendAudio(L"seek fireplace to start",nullptr,0,nullptr);
+        sendAudio(L"play fireplace",nullptr,0,nullptr);
+    }
+}
+void startSwitchSound(){
+    switchSoundAvailable=sendAudio(L"open \"assets/light-switch.mp3\" type mpegvideo alias lightSwitch",nullptr,0,nullptr)==0;
+    if(switchSoundAvailable) sendAudio(L"setaudio lightSwitch volume to 150",nullptr,0,nullptr);
+    else std::cerr<<"Could not open light switch sound\n";
+}
+void playSwitchSound(){
+    if(!switchSoundAvailable) return;
+    sendAudio(L"stop lightSwitch",nullptr,0,nullptr);
+    sendAudio(L"seek lightSwitch to start",nullptr,0,nullptr);
+    sendAudio(L"play lightSwitch",nullptr,0,nullptr);
+}
+void startMusic(){
+    if(sendAudio(L"open \"assets/christmas-carol.mp3\" type mpegvideo alias christmasMusic",nullptr,0,nullptr)!=0){
+        std::cerr<<"Could not open background music\n"; return;
+    }
+    musicAvailable=true;
+    sendAudio(L"setaudio christmasMusic volume to 55",nullptr,0,nullptr);
+    sendAudio(L"play christmasMusic",nullptr,0,nullptr);
+}
+void updateMusic(){
+    if(!musicAvailable) return;
+    wchar_t mode[32]{};
+    if(sendAudio(L"status christmasMusic mode",mode,32,nullptr)==0 && wcscmp(mode,L"stopped")==0){
+        sendAudio(L"seek christmasMusic to start",nullptr,0,nullptr);
+        sendAudio(L"play christmasMusic",nullptr,0,nullptr);
+    }
+}
+void setMusicVolume(bool firstPerson){
+    if(musicAvailable) sendAudio(musicMuted ? L"setaudio christmasMusic volume to 0" : firstPerson ? L"setaudio christmasMusic volume to 15" : L"setaudio christmasMusic volume to 55",nullptr,0,nullptr);
+}
 struct Camera { float yaw=0.72f,pitch=0.28f,distance=16.0f; bool dragging=false; double x=0,y=0; } camera;
 SceneState state;
+void updateTrainDistanceVolume(){
+    if(!trainSoundAvailable || !state.firstPerson) return;
+    const glm::vec2 listener(state.snowmanPosition.x+.35f,state.snowmanPosition.z+1.55f);
+    float nearest=1000.f;
+    for(int car=0;car<Village::TrainCarCount;++car){
+        const float angle=state.timeSeconds*Village::TrainAngularSpeed-car*Village::TrainCarSpacing;
+        const glm::vec2 position(std::sin(angle)*Village::TrainRadius,Village::PlazaCenterZ+std::cos(angle)*Village::TrainRadius);
+        nearest=std::min(nearest,glm::length(listener-position));
+    }
+    const float proximity=glm::clamp(1.f-nearest/22.f,0.f,1.f);
+    const int volume=static_cast<int>(5.f+145.f*proximity*proximity);
+    static int previousVolume=-1;
+    if(volume==previousVolume) return;
+    previousVolume=volume;
+    const std::wstring command=L"setaudio trainRunning volume to "+std::to_wstring(volume);
+    sendAudio(command.c_str(),nullptr,0,nullptr);
+}
 glm::vec3 exteriorSnowmanPosition{0.0f};
 GLuint program=0; Mesh box,softBox,sphere,cylinder,cone,foliage,ribbon,hemisphere,disk,plazaStones,cabinRoof,winterBase;
 GLuint cabinProgram=0,cabinTextures[6]={0,0,0,0,0,0};
 int currentCabin=0;
 bool insideCabin=false;
+bool musicBoxAvailable=false, musicBoxMode=false;
+void startMusicBox(){
+    musicBoxAvailable=sendAudio(L"open \"assets/music-box.mp3\" type mpegvideo alias musicBox",nullptr,0,nullptr)==0;
+    if(musicBoxAvailable) sendAudio(L"setaudio musicBox volume to 80",nullptr,0,nullptr);
+    else std::cerr<<"Could not open music box sound\n";
+}
+void updateMusicBoxMode(){
+    const bool active=state.autoTour && !state.firstPerson && !insideCabin;
+    if(active!=musicBoxMode){
+        musicBoxMode=active;
+        if(active){
+            if(musicAvailable) sendAudio(L"pause christmasMusic",nullptr,0,nullptr);
+            updateTrainSound(false);updateWindSound(false);updateFireplaceSound(false);
+            if(whistleAvailable) sendAudio(L"stop trainWhistle",nullptr,0,nullptr);
+            if(switchSoundAvailable) sendAudio(L"stop lightSwitch",nullptr,0,nullptr);
+            if(doorSoundAvailable) sendAudio(L"stop cabinDoor",nullptr,0,nullptr);
+            if(stoneStepAvailable) sendAudio(L"stop stoneStep",nullptr,0,nullptr);
+            if(snowStepAvailable) sendAudio(L"stop snowSteps",nullptr,0,nullptr);
+            if(musicBoxAvailable){sendAudio(L"seek musicBox to start",nullptr,0,nullptr);sendAudio(L"play musicBox",nullptr,0,nullptr);}
+        }else{
+            if(musicBoxAvailable) sendAudio(L"stop musicBox",nullptr,0,nullptr);
+            if(musicAvailable) sendAudio(L"resume christmasMusic",nullptr,0,nullptr);
+        }
+    }
+}
+void repeatMusicBox(){
+    if(!musicBoxMode || !musicBoxAvailable) return;
+    wchar_t mode[32]{};
+    if(sendAudio(L"status musicBox mode",mode,32,nullptr)==0 && wcscmp(mode,L"stopped")==0){
+        sendAudio(L"seek musicBox to start",nullptr,0,nullptr);
+        sendAudio(L"play musicBox",nullptr,0,nullptr);
+    }
+}
+void updateStoneSteps(GLFWwindow* window, float dt){
+    static glm::vec3 previous=state.snowmanPosition;
+    static bool previousView=state.firstPerson;
+    static bool stepping=false;
+    static bool snowPlaying=false;
+    static float snowCheck=0.f;
+    static float elapsed=0.f;
+    const glm::vec3 current=state.snowmanPosition;
+    const bool moving=glm::length(current-previous)>.00001f && previousView==state.firstPerson;
+    previous=current; previousView=state.firstPerson;
+    const bool walking=glfwGetKey(window,GLFW_KEY_W)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_A)==GLFW_PRESS ||
+                       glfwGetKey(window,GLFW_KEY_S)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_D)==GLFW_PRESS;
+    glm::vec2 position(current.x+.35f,current.z+1.55f);
+    if(!state.firstPerson){position/=Village::ExteriorScale;position.y+=Village::PlazaCenterZ;}
+    if(!state.firstPerson || musicBoxMode || insideCabin || !moving || !walking || state.jumpHeight>.01f){
+        if(stepping && stoneStepAvailable) sendAudio(L"stop stoneStep",nullptr,0,nullptr);
+        if(snowPlaying && snowStepAvailable) sendAudio(L"stop snowSteps",nullptr,0,nullptr);
+        stepping=false;snowPlaying=false;elapsed=0.f;snowCheck=0.f;return;
+    }
+    if(!onStonePath(position)){
+        if(stepping && stoneStepAvailable) sendAudio(L"stop stoneStep",nullptr,0,nullptr);
+        stepping=false;elapsed=0.f;
+        if(!snowStepAvailable) return;
+        snowCheck+=std::min(dt,.1f);
+        if(!snowPlaying || snowCheck>=1.f){
+            wchar_t mode[32]{};
+            if(!snowPlaying || (sendAudio(L"status snowSteps mode",mode,32,nullptr)==0 && wcscmp(mode,L"stopped")==0)){
+                sendAudio(L"seek snowSteps to start",nullptr,0,nullptr);
+                sendAudio(L"play snowSteps",nullptr,0,nullptr);
+                snowPlaying=true;
+            }
+            snowCheck=0.f;
+        }
+        return;
+    }
+    if(snowPlaying && snowStepAvailable) sendAudio(L"stop snowSteps",nullptr,0,nullptr);
+    snowPlaying=false;snowCheck=0.f;
+    elapsed+=std::min(dt,.1f);
+    if(elapsed>=.32f){playStoneStep();stepping=true;elapsed=0.f;}
+}
 glm::vec3 cabinPosition(0.f);
 float savedYaw=0.f,savedPitch=0.f;
 int width=1000,height=720;
@@ -121,9 +407,12 @@ void drawLightWire(glm::vec3 from, glm::vec3 to) {
     cylinder.draw();
 }
 void keyCallback(GLFWwindow* w,int key,int,int action,int){
+    if(key==GLFW_KEY_M && action==GLFW_PRESS){musicMuted=!musicMuted;setMusicVolume(state.firstPerson);return;}
+    if(state.firstPerson && !insideCabin && key==GLFW_KEY_L && action==GLFW_PRESS) playSwitchSound();
     if(action==GLFW_PRESS && key==GLFW_KEY_E){
-        if(insideCabin){insideCabin=false;state.firstPersonYaw=savedYaw;state.firstPersonPitch=savedPitch;}
+        if(insideCabin){playDoorSound();insideCabin=false;state.firstPersonYaw=savedYaw;state.firstPersonPitch=savedPitch;}
         else if(state.firstPerson && nearbyCabin()>=0 && cabinTextures[nearbyCabin()]){
+            playDoorSound();
             currentCabin=nearbyCabin();
             for(int k:{GLFW_KEY_W,GLFW_KEY_A,GLFW_KEY_S,GLFW_KEY_D}) Harim::onKey(state,k,GLFW_RELEASE);
             savedYaw=state.firstPersonYaw;savedPitch=state.firstPersonPitch;
@@ -758,13 +1047,13 @@ void renderScene(const glm::mat4& view,const glm::mat4& proj,const glm::vec3& ey
 }
 }
 int main(){if(!glfwInit()){std::cerr<<"GLFW init failed\n";return -1;}glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);GLFWwindow* w=glfwCreateWindow(width,height,"SnowDome Base",nullptr,nullptr);if(!w){glfwTerminate();return -1;}glfwMakeContextCurrent(w);glewExperimental=GL_TRUE;if(glewInit()!=GLEW_OK){glfwDestroyWindow(w);glfwTerminate();return -1;}glGetError();glfwSetKeyCallback(w,keyCallback);glfwSetMouseButtonCallback(w,mouseButton);glfwSetCursorPosCallback(w,cursor);glfwSetScrollCallback(w,scroll);glfwSetFramebufferSizeCallback(w,framebuffer);glEnable(GL_DEPTH_TEST);try{program=loadProgram("shaders/scene.vert","shaders/scene.frag");buildMeshes();cabinProgram=loadProgram("shaders/cabin.vert","shaders/cabin.frag");loadCabinImage(L"assets/room-nordic-v3.png",cabinTextures[0]);loadCabinImage(L"assets/room-pink-v3.png",cabinTextures[1]);loadCabinImage(L"assets/room-vintage-v3.png",cabinTextures[2]);loadCabinImage(L"assets/room-bakery-v3.png",cabinTextures[3]);loadCabinImage(L"assets/room-blue-v3.png",cabinTextures[4]);loadCabinImage(L"assets/room-workshop-v3.png",cabinTextures[5]);Harim::initialize(state);Wonwoo::initialize(state);}catch(const std::exception& e){std::cerr<<e.what()<<"\n";glfwTerminate();return -1;}
- double last=glfwGetTime();while(!glfwWindowShouldClose(w)){double now=glfwGetTime();state.deltaTime=float(now-last);state.timeSeconds=float(now);last=now;if(!insideCabin){Harim::update(state,state.deltaTime);Wonwoo::update(state,state.deltaTime);}else{
+ startMusic(); startSwitchSound(); startFireplaceSound(); startDoorSound(); startTrainWhistle(); startTrainSound(); startStoneStep(); startSnowSteps(); startWindSound(); startMusicBox(); double whistleElapsed=15.0; double lastMusicCheck=0.0; double lastTrainVolumeCheck=0.0; bool lastMusicView=state.firstPerson; double last=glfwGetTime();while(!glfwWindowShouldClose(w)){double now=glfwGetTime();updateMusicBoxMode();if(now-lastMusicCheck>=1.0){if(musicBoxMode)repeatMusicBox();else{updateMusic();updateFireplaceSound(insideCabin && currentCabin<=2);updateTrainSound(state.firstPerson && !insideCabin);updateWindSound(state.firstPerson && !insideCabin);}lastMusicCheck=now;}if(lastMusicView!=state.firstPerson){lastMusicView=state.firstPerson;setMusicVolume(lastMusicView);if(!state.firstPerson){updateTrainSound(false);updateWindSound(false);if(whistleAvailable)sendAudio(L"stop trainWhistle",nullptr,0,nullptr);if(switchSoundAvailable)sendAudio(L"stop lightSwitch",nullptr,0,nullptr);if(doorSoundAvailable)sendAudio(L"stop cabinDoor",nullptr,0,nullptr);}}state.deltaTime=float(now-last);state.timeSeconds=float(now);last=now;if(state.firstPerson && !insideCabin && !musicBoxMode){whistleElapsed+=state.deltaTime;if(whistleElapsed>=20.0){playTrainWhistle();whistleElapsed=0.0;}}if(!insideCabin){Harim::update(state,state.deltaTime);Wonwoo::update(state,state.deltaTime);}else{
     const glm::vec3 forward(std::cos(state.firstPersonYaw),0.f,std::sin(state.firstPersonYaw));
     const glm::vec3 right(-forward.z,0.f,forward.x);
     glm::vec3 move=forward*float((glfwGetKey(w,GLFW_KEY_W)==GLFW_PRESS)-(glfwGetKey(w,GLFW_KEY_S)==GLFW_PRESS))
                   +right*float((glfwGetKey(w,GLFW_KEY_D)==GLFW_PRESS)-(glfwGetKey(w,GLFW_KEY_A)==GLFW_PRESS));
     if(glm::length(move)>.001f){cabinPosition+=glm::normalize(move)*2.f*glm::min(state.deltaTime,.05f);cabinPosition.x=glm::clamp(cabinPosition.x,-8.f,8.f);cabinPosition.z=glm::clamp(cabinPosition.z,-8.f,8.f);}
-}if(state.autoTour && !state.firstPerson)camera.yaw+=state.deltaTime*.25f;glm::vec3 eye{camera.distance*cos(camera.pitch)*sin(camera.yaw),camera.distance*sin(camera.pitch)+1,camera.distance*cos(camera.pitch)*cos(camera.yaw)};glm::vec3 target{0,.3f,0};if(state.firstPerson){eye=state.snowmanPosition+glm::vec3(.35f,.82f+state.jumpHeight,1.55f);target=eye+glm::vec3(std::cos(state.firstPersonPitch)*std::cos(state.firstPersonYaw),std::sin(state.firstPersonPitch),std::cos(state.firstPersonPitch)*std::sin(state.firstPersonYaw));}glm::mat4 view=glm::lookAt(eye,target,{0,1,0}),proj=glm::perspective(glm::radians(insideCabin?90.0f:45.0f),float(width)/height,.1f,100.0f);glClearColor(state.night?.025f:.42f,state.night?.04f:.62f,state.night?.1f:.82f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);if(insideCabin){glfwSetWindowTitle(w,"SnowDome | Cabin: WASD Move / Mouse Look / E Exit");drawCabinPanorama(view,proj);}else{renderScene(view,proj,eye);if(state.firstPerson && nearbyCabin()>=0)glfwSetWindowTitle(w,"SnowDome | E: Enter cabin");}glfwSwapBuffers(w);glfwPollEvents();}Harim::shutdown();glDeleteTextures(6,cabinTextures);if(cabinProgram)glDeleteProgram(cabinProgram);glDeleteProgram(program);glfwDestroyWindow(w);glfwTerminate();return 0;}
+}if(state.firstPerson && !insideCabin && now-lastTrainVolumeCheck>=.15){updateTrainDistanceVolume();lastTrainVolumeCheck=now;}updateStoneSteps(w,state.deltaTime);if(state.autoTour && !state.firstPerson)camera.yaw+=state.deltaTime*.25f;glm::vec3 eye{camera.distance*cos(camera.pitch)*sin(camera.yaw),camera.distance*sin(camera.pitch)+1,camera.distance*cos(camera.pitch)*cos(camera.yaw)};glm::vec3 target{0,.3f,0};if(state.firstPerson){eye=state.snowmanPosition+glm::vec3(.35f,.82f+state.jumpHeight,1.55f);target=eye+glm::vec3(std::cos(state.firstPersonPitch)*std::cos(state.firstPersonYaw),std::sin(state.firstPersonPitch),std::cos(state.firstPersonPitch)*std::sin(state.firstPersonYaw));}glm::mat4 view=glm::lookAt(eye,target,{0,1,0}),proj=glm::perspective(glm::radians(insideCabin?90.0f:45.0f),float(width)/height,.1f,100.0f);glClearColor(state.night?.025f:.42f,state.night?.04f:.62f,state.night?.1f:.82f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);if(insideCabin){glfwSetWindowTitle(w,"SnowDome | Cabin: WASD Move / Mouse Look / E Exit");drawCabinPanorama(view,proj);}else{renderScene(view,proj,eye);if(state.firstPerson && nearbyCabin()>=0)glfwSetWindowTitle(w,"SnowDome | E: Enter cabin");}glfwSwapBuffers(w);glfwPollEvents();}if(musicAvailable)sendAudio(L"close christmasMusic",nullptr,0,nullptr);if(switchSoundAvailable)sendAudio(L"close lightSwitch",nullptr,0,nullptr);if(fireplaceAvailable)sendAudio(L"close fireplace",nullptr,0,nullptr);if(doorSoundAvailable)sendAudio(L"close cabinDoor",nullptr,0,nullptr);if(whistleAvailable)sendAudio(L"close trainWhistle",nullptr,0,nullptr);if(trainSoundAvailable)sendAudio(L"close trainRunning",nullptr,0,nullptr);if(stoneStepAvailable)sendAudio(L"close stoneStep",nullptr,0,nullptr);if(snowStepAvailable)sendAudio(L"close snowSteps",nullptr,0,nullptr);if(windAvailable)sendAudio(L"close villageWind",nullptr,0,nullptr);if(musicBoxAvailable)sendAudio(L"close musicBox",nullptr,0,nullptr);Harim::shutdown();glDeleteTextures(6,cabinTextures);if(cabinProgram)glDeleteProgram(cabinProgram);glDeleteProgram(program);glfwDestroyWindow(w);glfwTerminate();return 0;}
 
 
 

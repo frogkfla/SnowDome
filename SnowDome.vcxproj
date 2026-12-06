@@ -175,6 +175,16 @@ glfw3.lib %(AdditionalOptions)</AdditionalOptions>
     <None Include="assets\room-bakery-v3.png" />
     <None Include="assets\room-blue-v3.png" />
     <None Include="assets\room-workshop-v3.png" />
+    <None Include="assets\christmas-carol.mp3" />
+    <None Include="assets\light-switch.mp3" />
+    <None Include="assets\fireplace.mp3" />
+    <None Include="assets\door-open.mp3" />
+    <None Include="assets\train-whistle.mp3" />
+    <None Include="assets\train-running.mp3" />
+    <None Include="assets\stone-step.mp3" />
+    <None Include="assets\snow-steps.mp3" />
+    <None Include="assets\village-wind.mp3" />
+    <None Include="assets\music-box.mp3" />
   </ItemGroup>
   <ItemDefinitionGroup>
     <PostBuildEvent>

@@ -170,6 +170,7 @@ glfw3.lib %(AdditionalOptions)</AdditionalOptions>
     <None Include="shaders\cabin.vert" />
     <None Include="shaders\cabin.frag" />
     <None Include="assets\christmas-room-soft-v2.png" />
+    <None Include="assets\christmas-modern-room.png" />
   </ItemGroup>
   <ItemDefinitionGroup>
     <PostBuildEvent>

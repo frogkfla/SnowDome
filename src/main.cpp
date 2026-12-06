@@ -23,23 +23,29 @@ struct Camera { float yaw=0.72f,pitch=0.28f,distance=16.0f; bool dragging=false;
 SceneState state;
 glm::vec3 exteriorSnowmanPosition{0.0f};
 GLuint program=0; Mesh box,softBox,sphere,cylinder,cone,foliage,ribbon,hemisphere,disk,plazaStones,cabinRoof,winterBase;
-GLuint cabinProgram=0,cabinTexture=0;
+GLuint cabinProgram=0,cabinTextures[2]={0,0};
+int currentCabin=0;
 bool insideCabin=false;
 glm::vec3 cabinPosition(0.f);
 float savedYaw=0.f,savedPitch=0.f;
 int width=1000,height=720;
 glm::mat4 villageTransform(1.0f);
-bool nearCabinDoor(){
+int nearbyCabin(){
     const glm::vec2 position(state.snowmanPosition.x+.35f,state.snowmanPosition.z+1.55f);
-    const glm::vec2 door(0.f,Village::PlazaCenterZ+Village::HomeRadius-1.22f);
-    return glm::length(position-door)<1.25f;
+    for(int i=0;i<2;++i){
+        const float a=6.2831853f*i/6.f;
+        const float r=Village::HomeRadius-1.22f;
+        const glm::vec2 door(std::sin(a)*r,Village::PlazaCenterZ+std::cos(a)*r);
+        if(glm::length(position-door)<1.25f) return i;
+    }
+    return -1;
 }
-bool loadCabinImage(){
+bool loadCabinImage(const wchar_t* path,GLuint& texture){
     Gdiplus::GdiplusStartupInput input; ULONG_PTR token=0;
     if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok) return false;
     bool loaded=false;
     {
-        Gdiplus::Bitmap image(L"assets/christmas-room-soft-v2.png");
+        Gdiplus::Bitmap image(path);
         const UINT w=image.GetWidth(),h=image.GetHeight();
         if(image.GetLastStatus()==Gdiplus::Ok && w && w%4==0 && h%3==0 && w/4==h/3){
             Gdiplus::Rect rect(0,0,static_cast<INT>(w),static_cast<INT>(h));
@@ -49,7 +55,7 @@ bool loadCabinImage(){
                 // Atlas cells: right, left, ceiling, floor, back, fireplace wall.
                 const int col[]={2,0,1,1,3,1},row[]={1,1,0,2,1,1};
                 std::vector<unsigned char> pixels(static_cast<size_t>(size)*size*4);
-                glGenTextures(1,&cabinTexture);glBindTexture(GL_TEXTURE_CUBE_MAP,cabinTexture);
+                glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_CUBE_MAP,texture);
                 for(int face=0;face<6;++face){
                     for(UINT y=0;y<size;++y){
                         const auto* srcRow=static_cast<const unsigned char*>(data.Scan0)+static_cast<std::ptrdiff_t>(row[face]*size+y)*data.Stride;
@@ -70,7 +76,7 @@ bool loadCabinImage(){
         }
     }
     Gdiplus::GdiplusShutdown(token);
-    if(!loaded) std::cerr<<"Cannot load cabin cubemap: assets/christmas-room-soft-v2.png\n";
+    if(!loaded) std::cerr<<"Cannot load cabin cubemap asset\n";
     return loaded;
 }
 void drawCabinPanorama(const glm::mat4& view,const glm::mat4& projection){
@@ -79,7 +85,7 @@ void drawCabinPanorama(const glm::mat4& view,const glm::mat4& projection){
     glUniformMatrix4fv(glGetUniformLocation(cabinProgram,"view"),1,GL_FALSE,glm::value_ptr(cabinView));
     glUniformMatrix4fv(glGetUniformLocation(cabinProgram,"projection"),1,GL_FALSE,glm::value_ptr(projection));
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
-    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_CUBE_MAP,cabinTexture);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_CUBE_MAP,cabinTextures[currentCabin]);
     glUniform1i(glGetUniformLocation(cabinProgram,"panorama"),0);
     const GLboolean cull=glIsEnabled(GL_CULL_FACE);glDisable(GL_CULL_FACE);
     box.draw();if(cull)glEnable(GL_CULL_FACE);
@@ -112,7 +118,8 @@ void drawLightWire(glm::vec3 from, glm::vec3 to) {
 void keyCallback(GLFWwindow* w,int key,int,int action,int){
     if(action==GLFW_PRESS && key==GLFW_KEY_E){
         if(insideCabin){insideCabin=false;state.firstPersonYaw=savedYaw;state.firstPersonPitch=savedPitch;}
-        else if(state.firstPerson && cabinTexture && nearCabinDoor()){
+        else if(state.firstPerson && nearbyCabin()>=0 && cabinTextures[nearbyCabin()]){
+            currentCabin=nearbyCabin();
             for(int k:{GLFW_KEY_W,GLFW_KEY_A,GLFW_KEY_S,GLFW_KEY_D}) Harim::onKey(state,k,GLFW_RELEASE);
             savedYaw=state.firstPersonYaw;savedPitch=state.firstPersonPitch;
             insideCabin=true;cabinPosition=glm::vec3(0.f);state.firstPersonYaw=-1.5707963f;state.firstPersonPitch=0.f;
@@ -745,14 +752,14 @@ void renderScene(const glm::mat4& view,const glm::mat4& proj,const glm::vec3& ey
  RenderContext ctx{program,&view,&proj,eye};Wonwoo::render(ctx,state);Harim::render(ctx,state);
 }
 }
-int main(){if(!glfwInit()){std::cerr<<"GLFW init failed\n";return -1;}glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);GLFWwindow* w=glfwCreateWindow(width,height,"SnowDome Base",nullptr,nullptr);if(!w){glfwTerminate();return -1;}glfwMakeContextCurrent(w);glewExperimental=GL_TRUE;if(glewInit()!=GLEW_OK){glfwDestroyWindow(w);glfwTerminate();return -1;}glGetError();glfwSetKeyCallback(w,keyCallback);glfwSetMouseButtonCallback(w,mouseButton);glfwSetCursorPosCallback(w,cursor);glfwSetScrollCallback(w,scroll);glfwSetFramebufferSizeCallback(w,framebuffer);glEnable(GL_DEPTH_TEST);try{program=loadProgram("shaders/scene.vert","shaders/scene.frag");buildMeshes();cabinProgram=loadProgram("shaders/cabin.vert","shaders/cabin.frag");loadCabinImage();Harim::initialize(state);Wonwoo::initialize(state);}catch(const std::exception& e){std::cerr<<e.what()<<"\n";glfwTerminate();return -1;}
+int main(){if(!glfwInit()){std::cerr<<"GLFW init failed\n";return -1;}glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);GLFWwindow* w=glfwCreateWindow(width,height,"SnowDome Base",nullptr,nullptr);if(!w){glfwTerminate();return -1;}glfwMakeContextCurrent(w);glewExperimental=GL_TRUE;if(glewInit()!=GLEW_OK){glfwDestroyWindow(w);glfwTerminate();return -1;}glGetError();glfwSetKeyCallback(w,keyCallback);glfwSetMouseButtonCallback(w,mouseButton);glfwSetCursorPosCallback(w,cursor);glfwSetScrollCallback(w,scroll);glfwSetFramebufferSizeCallback(w,framebuffer);glEnable(GL_DEPTH_TEST);try{program=loadProgram("shaders/scene.vert","shaders/scene.frag");buildMeshes();cabinProgram=loadProgram("shaders/cabin.vert","shaders/cabin.frag");loadCabinImage(L"assets/christmas-room-soft-v2.png",cabinTextures[0]);loadCabinImage(L"assets/christmas-modern-room.png",cabinTextures[1]);Harim::initialize(state);Wonwoo::initialize(state);}catch(const std::exception& e){std::cerr<<e.what()<<"\n";glfwTerminate();return -1;}
  double last=glfwGetTime();while(!glfwWindowShouldClose(w)){double now=glfwGetTime();state.deltaTime=float(now-last);state.timeSeconds=float(now);last=now;if(!insideCabin){Harim::update(state,state.deltaTime);Wonwoo::update(state,state.deltaTime);}else{
     const glm::vec3 forward(std::cos(state.firstPersonYaw),0.f,std::sin(state.firstPersonYaw));
     const glm::vec3 right(-forward.z,0.f,forward.x);
     glm::vec3 move=forward*float((glfwGetKey(w,GLFW_KEY_W)==GLFW_PRESS)-(glfwGetKey(w,GLFW_KEY_S)==GLFW_PRESS))
                   +right*float((glfwGetKey(w,GLFW_KEY_D)==GLFW_PRESS)-(glfwGetKey(w,GLFW_KEY_A)==GLFW_PRESS));
-    if(glm::length(move)>.001f){cabinPosition+=glm::normalize(move)*2.f*glm::min(state.deltaTime,.05f);cabinPosition.x=glm::clamp(cabinPosition.x,-6.f,6.f);cabinPosition.z=glm::clamp(cabinPosition.z,-6.f,6.f);}
-}if(state.autoTour && !state.firstPerson)camera.yaw+=state.deltaTime*.25f;glm::vec3 eye{camera.distance*cos(camera.pitch)*sin(camera.yaw),camera.distance*sin(camera.pitch)+1,camera.distance*cos(camera.pitch)*cos(camera.yaw)};glm::vec3 target{0,.3f,0};if(state.firstPerson){eye=state.snowmanPosition+glm::vec3(.35f,.82f+state.jumpHeight,1.55f);target=eye+glm::vec3(std::cos(state.firstPersonPitch)*std::cos(state.firstPersonYaw),std::sin(state.firstPersonPitch),std::cos(state.firstPersonPitch)*std::sin(state.firstPersonYaw));}glm::mat4 view=glm::lookAt(eye,target,{0,1,0}),proj=glm::perspective(glm::radians(insideCabin?70.0f:45.0f),float(width)/height,.1f,100.0f);glClearColor(state.night?.025f:.42f,state.night?.04f:.62f,state.night?.1f:.82f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);if(insideCabin){glfwSetWindowTitle(w,"SnowDome | Cabin: WASD Move / Mouse Look / E Exit");drawCabinPanorama(view,proj);}else{renderScene(view,proj,eye);if(state.firstPerson && nearCabinDoor())glfwSetWindowTitle(w,"SnowDome | E: Enter cabin");}glfwSwapBuffers(w);glfwPollEvents();}Harim::shutdown();if(cabinTexture)glDeleteTextures(1,&cabinTexture);if(cabinProgram)glDeleteProgram(cabinProgram);glDeleteProgram(program);glfwDestroyWindow(w);glfwTerminate();return 0;}
+    if(glm::length(move)>.001f){cabinPosition+=glm::normalize(move)*2.f*glm::min(state.deltaTime,.05f);cabinPosition.x=glm::clamp(cabinPosition.x,-8.f,8.f);cabinPosition.z=glm::clamp(cabinPosition.z,-8.f,8.f);}
+}if(state.autoTour && !state.firstPerson)camera.yaw+=state.deltaTime*.25f;glm::vec3 eye{camera.distance*cos(camera.pitch)*sin(camera.yaw),camera.distance*sin(camera.pitch)+1,camera.distance*cos(camera.pitch)*cos(camera.yaw)};glm::vec3 target{0,.3f,0};if(state.firstPerson){eye=state.snowmanPosition+glm::vec3(.35f,.82f+state.jumpHeight,1.55f);target=eye+glm::vec3(std::cos(state.firstPersonPitch)*std::cos(state.firstPersonYaw),std::sin(state.firstPersonPitch),std::cos(state.firstPersonPitch)*std::sin(state.firstPersonYaw));}glm::mat4 view=glm::lookAt(eye,target,{0,1,0}),proj=glm::perspective(glm::radians(insideCabin?90.0f:45.0f),float(width)/height,.1f,100.0f);glClearColor(state.night?.025f:.42f,state.night?.04f:.62f,state.night?.1f:.82f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);if(insideCabin){glfwSetWindowTitle(w,"SnowDome | Cabin: WASD Move / Mouse Look / E Exit");drawCabinPanorama(view,proj);}else{renderScene(view,proj,eye);if(state.firstPerson && nearbyCabin()>=0)glfwSetWindowTitle(w,"SnowDome | E: Enter cabin");}glfwSwapBuffers(w);glfwPollEvents();}Harim::shutdown();glDeleteTextures(2,cabinTextures);if(cabinProgram)glDeleteProgram(cabinProgram);glDeleteProgram(program);glfwDestroyWindow(w);glfwTerminate();return 0;}
 
 
 

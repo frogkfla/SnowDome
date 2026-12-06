@@ -363,7 +363,7 @@ namespace {
             float a = time * Village::TrainAngularSpeed - i * Village::TrainCarSpacing;
             float x = std::sin(a) * Village::TrainRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::TrainRadius;
             if (i == 0) add({ x - .43f * std::cos(a),1.18f,z + .43f * std::sin(a) }, { .62f,.10f,.90f }, a, false, 2);
-            else add({ x,1.32f,z }, { 1.40f,.025f,.96f }, a, false, 2);
+            else add({ x,Village::TrainRoofHeight,z }, { 1.40f,.025f,.96f }, a, false, 2);
         }
         // Smaller horizontal surfaces use the same positions as the visible village.
         for (int i = 0;i < 6;++i) {
@@ -381,16 +381,16 @@ namespace {
                 const float b = 6.2831853f * (i + .5f) / 6.f, byaw = b + 3.1415926f;
                 const glm::vec3 bench(std::sin(b) * Village::BenchRadius, 0, Village::PlazaCenterZ + std::cos(b) * Village::BenchRadius);
                 for (float z : {-.14f, 0.f, .14f}) add(bench + glm::vec3(std::sin(byaw) * z, .23f, std::cos(byaw) * z), { 1.18f,.08f,.12f }, byaw, false, 2);
-                add({ std::sin(b) * Village::PlazaLampRadius,1.15f,Village::PlazaCenterZ + std::cos(b) * Village::PlazaLampRadius }, { .18f,.15f,.18f }, 0, true, 2);
+                add({ std::sin(b) * Village::PlazaLampRadius,1.15f,Village::PlazaCenterZ + std::cos(b) * Village::PlazaLampRadius }, { .23f,.15f,.23f }, 0, true, 2);
             }
         }
         for (int i = 0;i < 8;++i) {
             const float a = 6.2831853f * i / 8.f;
-            add({ std::sin(a) * Village::OuterLampRadius,1.15f,Village::PlazaCenterZ + std::cos(a) * Village::OuterLampRadius }, { .18f,.15f,.18f }, 0, true, 2);
+            add({ std::sin(a) * Village::OuterLampRadius,1.15f,Village::PlazaCenterZ + std::cos(a) * Village::OuterLampRadius }, { .23f,.15f,.23f }, 0, true, 2);
         }
         for (float side : {-1.25f, 1.25f}) {
             const float a = Village::StationYaw, r = 8.5f;
-            add({ std::sin(a) * r + std::cos(a) * side,1.15f,Village::PlazaCenterZ + std::cos(a) * r - std::sin(a) * side }, { .18f,.15f,.18f }, 0, true, 2);
+            add({ std::sin(a) * r + std::cos(a) * side,1.15f,Village::PlazaCenterZ + std::cos(a) * r - std::sin(a) * side }, { .23f,.15f,.23f }, 0, true, 2);
         }
         if (surfaceSnow.size() != villageSurfaces.size()) {
             surfaceSnow.assign(villageSurfaces.size(), 0.f);
@@ -912,7 +912,7 @@ void main(){
   float cover=smoothstep(.005,.09,h);
   base=mix(base*vec3(.49,.62,.77),vec3(1.0),cover); snowMask=cover;
  }
- if(kind==2 && trailAmount>0.0) base=mix(base,vec3(.56,.70,.79),clamp(trailAmount*.78,0,.72));
+ if(kind==2 && trailAmount>0.0) base=mix(base,base*vec3(.57,.68,.76),clamp(trailAmount,0.0,1.0)*.72);
  // Fine procedural micro-normal detail, scaled by the actual snow cover.
  vec3 grainP=world*59.0;
  vec3 micro=vec3(sin(grainP.x+sin(grainP.z)),cos(grainP.y+grainP.x*.7),sin(grainP.z+cos(grainP.x)));
@@ -1074,6 +1074,14 @@ void main(){
             heights[z * side + x] = Harim::snowIndentation(point, snowDepth) - accumulated - baseLift;
             trailGrid[z * side + x] = Harim::snowTrailAmount(point);
         }
+        auto sampleGrid=[&](const std::vector<float>& values,glm::vec2 uv){
+            const float fx=glm::clamp(uv.x*GroundGrid,0.f,float(GroundGrid));
+            const float fz=glm::clamp(uv.y*GroundGrid,0.f,float(GroundGrid));
+            const int x0=static_cast<int>(fx),z0=static_cast<int>(fz);
+            const int x1=glm::min(x0+1,GroundGrid),z1=glm::min(z0+1,GroundGrid);
+            return glm::mix(glm::mix(values[z0*side+x0],values[z0*side+x1],fx-x0),
+                            glm::mix(values[z1*side+x0],values[z1*side+x1],fx-x0),fz-z0);
+        };
         std::vector<float> trailVertices(groundVertices.size()), layerVertices(groundVertices.size());
         for (auto& vertex : groundVertices) {
             const int x = glm::clamp(int(vertex.uv.x * GroundGrid + .5f), 0, GroundGrid);
@@ -1082,14 +1090,14 @@ void main(){
             const int zl = glm::max(0, z - 1), zr = glm::min(GroundGrid, z + 1);
             const float dx = (heights[z * side + xr] - heights[z * side + xl]) / ((xr - xl) * cell);
             const float dz = (heights[zr * side + x] - heights[zl * side + x]) / ((zr - zl) * cell);
-            vertex.position.y = -heights[z * side + x];
+            vertex.position.y = -sampleGrid(heights,vertex.uv);
             vertex.normal = glm::normalize(glm::vec3(dx, 1.0f, dz));
         }
         for (size_t i = 0; i < groundVertices.size(); ++i) {
             const int x = glm::clamp(int(groundVertices[i].uv.x * GroundGrid + .5f), 0, GroundGrid);
             const int z = glm::clamp(int(groundVertices[i].uv.y * GroundGrid + .5f), 0, GroundGrid);
-            trailVertices[i] = trailGrid[z * side + x];
-            layerVertices[i] = layerGrid[z * side + x];
+            trailVertices[i] = sampleGrid(trailGrid,groundVertices[i].uv);
+            layerVertices[i] = sampleGrid(layerGrid,groundVertices[i].uv);
         }
         GLint oldBuffer = 0; glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &oldBuffer);
         glBindBuffer(GL_ARRAY_BUFFER, surfaceVBO[2]);

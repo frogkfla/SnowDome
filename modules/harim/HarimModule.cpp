@@ -149,9 +149,16 @@ void update(SceneState& state, float deltaTime) {
     };
     if (state.firstPerson && state.trainCarIndex >= 0) {
         const float angle=state.timeSeconds*Village::TrainAngularSpeed-state.trainCarIndex*Village::TrainCarSpacing;
-        const float prevAngle=angle-Village::TrainAngularSpeed*dt;
-        center += glm::vec2((std::sin(angle)-std::sin(prevAngle))*Village::TrainRadius,
-                            (std::cos(angle)-std::cos(prevAngle))*Village::TrainRadius);
+        // The train uses real elapsed time even when physics time is capped.
+        // Use the same elapsed time here so slow frames cannot make it slide away.
+        const float prevAngle=angle-Village::TrainAngularSpeed*std::max(deltaTime,0.0f);
+        const glm::vec2 previousCar(std::sin(prevAngle)*Village::TrainRadius,
+                                    Village::PlazaCenterZ+std::cos(prevAngle)*Village::TrainRadius);
+        const glm::vec2 currentCar(std::sin(angle)*Village::TrainRadius,
+                                   Village::PlazaCenterZ+std::cos(angle)*Village::TrainRadius);
+        const glm::vec2 offset=center-previousCar;
+        const float turn=angle-prevAngle, c=std::cos(turn),s=std::sin(turn);
+        center=currentCar+glm::vec2(c*offset.x+s*offset.y,-s*offset.x+c*offset.y);
         state.snowmanPosition=glm::vec3(center.x-.35f,0.0f,center.y-1.55f);
         if (carAt(center) < 0) {
             state.trainCarIndex=-1;
@@ -172,6 +179,8 @@ void update(SceneState& state, float deltaTime) {
                     state.trainCarIndex=nearestCar;
                     state.jumpHeight=surface;
                     state.jumpVelocity=0.0f;
+                    state.onStationPlatform=false;
+                    state.onBench=false;
                 }
             }
         }
@@ -211,6 +220,10 @@ void update(SceneState& state, float deltaTime) {
     candidate = center + glm::vec2(0.0f, step.z);
     if (glm::length(candidate) <= (state.firstPerson ? 16.6f : 4.0f) && !collides(candidate,state.firstPerson,state.jumpHeight)) center = candidate;
     state.snowmanPosition = glm::vec3(center.x - 0.35f, 0.0f, center.y - 1.55f);
+    if (state.firstPerson && state.trainCarIndex>=0 && carAt(center)<0) {
+        state.trainCarIndex=-1;
+        state.jumpVelocity=-0.001f;
+    }
     if (state.firstPerson && state.trainCarIndex<0 && state.jumpVelocity<0.0f &&
         state.jumpHeight>=Village::TrainDeckHeight && state.jumpHeight<=Village::TrainDeckHeight+.18f) {
         const int car=carAt(center);
@@ -270,32 +283,34 @@ float snowTrailAmount(glm::vec2 point) {
     float amount = 0.0f;
     for (const auto& track : tracks) {
         const glm::vec2 d = point - track.position;
-        if (std::abs(d.x) > .26f || std::abs(d.y) > .26f) continue;
-        const float r = glm::length(d) / .26f;
+        if (std::abs(d.x) > .48f || std::abs(d.y) > .48f) continue;
+        const float r = glm::length(d) / .48f;
         if (r >= 1.0f) continue;
-        const float shape = 1.0f - r * r;
+        const float shape = 1.0f - glm::smoothstep(.48f, 1.0f, r);
         const float age = elapsedSeconds - track.createdAt;
         const float fadeStart = TrackLifetime - TrackFadeDuration;
         const float fade = age <= fadeStart ? 1.0f : glm::clamp((TrackLifetime - age) / TrackFadeDuration, 0.0f, 1.0f);
-        amount = glm::max(amount, shape * shape * fade);
+        amount = glm::max(amount, shape * fade);
     }
     return amount;
 }
 float snowIndentation(glm::vec2 point, float snow) {
-    float depth = 0.0f;
+    float depth = 0.0f, ridge = 0.0f;
     for (const auto& track : tracks) {
         const glm::vec2 d = point - track.position;
-        if (std::abs(d.x) > .26f || std::abs(d.y) > .26f) continue;
-        const float r = glm::length(d) / .26f;
-        if (r >= 1.0f) continue;
-        const float shape = (1.0f - r * r);
+        if (std::abs(d.x) > .64f || std::abs(d.y) > .64f) continue;
+        const float r = glm::length(d) / .48f;
+        if (r >= 1.34f) continue;
+        const float shape = 1.0f - glm::smoothstep(.48f, 1.0f, r);
         const float covered = glm::max(0.0f, snow - track.depth);
         const float age = elapsedSeconds - track.createdAt;
         const float fadeStart = TrackLifetime - TrackFadeDuration;
         const float fade = age <= fadeStart ? 1.0f : glm::clamp((TrackLifetime - age) / TrackFadeDuration, 0.0f, 1.0f);
-        depth = glm::max(depth, glm::max(0.0f, .075f * shape * shape - covered) * fade);
+        depth = glm::max(depth, glm::max(0.0f, .14f * shape - covered) * fade);
+        const float edge=glm::max(0.0f,1.0f-std::abs(r-1.03f)/.30f);
+        ridge=glm::max(ridge,glm::max(0.0f,.032f*edge-covered)*fade);
     }
-    return depth;
+    return depth-ridge*(1.0f-glm::smoothstep(.0f,.035f,depth));
 }
 void render(const RenderContext&, const SceneState&) {}
 

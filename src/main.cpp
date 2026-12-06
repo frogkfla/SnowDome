@@ -17,6 +17,8 @@
 #include <mutex>
 #include <condition_variable>
 #include <deque>
+#include <future>
+#include <memory>
 #include <algorithm>
 #include <cmath>
 #include <windows.h>
@@ -24,44 +26,56 @@
 #include <gdiplus.h>
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "winmm.lib")
+#pragma comment(lib, "ole32.lib")
 
 namespace {
 // MCI can block while decoding MP3 files. Keep playback commands off the render thread.
 class AudioCommands {
+    struct Result { MCIERROR error; std::wstring text; };
+    struct Command { std::wstring text; std::shared_ptr<std::promise<Result>> response; };
     std::mutex mutex;
     std::condition_variable ready;
-    std::deque<std::wstring> pending;
+    std::deque<Command> pending;
     bool stopping=false;
     std::thread worker;
 public:
     AudioCommands():worker([this]{
+        const HRESULT comResult=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
         for(;;){
-            std::wstring command;
+            Command command;
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 ready.wait(lock,[this]{return stopping || !pending.empty();});
                 if(pending.empty() && stopping) break;
                 command=std::move(pending.front());pending.pop_front();
             }
-            mciSendStringW(command.c_str(),nullptr,0,nullptr);
+            wchar_t output[256]{};
+            const MCIERROR error=mciSendStringW(command.text.c_str(),command.response ? output : nullptr,command.response ? 256 : 0,nullptr);
+            if(command.response) command.response->set_value({error,output});
         }
+        if(SUCCEEDED(comResult)) CoUninitialize();
     }){}
     ~AudioCommands(){
         {std::lock_guard<std::mutex> lock(mutex);stopping=true;}
         ready.notify_one();worker.join();
     }
-    void send(const wchar_t* command){
-        {std::lock_guard<std::mutex> lock(mutex);pending.emplace_back(command);}
+    MCIERROR send(const wchar_t* command,wchar_t* output,UINT length,bool wait){
+        auto response=wait ? std::make_shared<std::promise<Result>>() : nullptr;
+        std::future<Result> result;
+        if(response) result=response->get_future();
+        {std::lock_guard<std::mutex> lock(mutex);pending.push_back({command,response});}
         ready.notify_one();
+        if(!response) return 0;
+        const Result completed=result.get();
+        if(output && length) wcsncpy_s(output,length,completed.text.c_str(),_TRUNCATE);
+        return completed.error;
     }
 };
 AudioCommands& audioCommands(){static AudioCommands commands;return commands;}
 MCIERROR sendAudio(const wchar_t* command,wchar_t* result,UINT length,HWND callback){
-    // Opening devices and querying status need a result immediately.
-    if(result || wcsncmp(command,L"open ",5)==0)
-        return mciSendStringW(command,result,length,callback);
-    audioCommands().send(command);
-    return 0;
+    // All MCI commands, including open and status, must use the same worker.
+    (void)callback;
+    return audioCommands().send(command,result,length,result || wcsncmp(command,L"open ",5)==0);
 }
 bool musicAvailable=false, musicMuted=false, switchSoundAvailable=false;
 bool fireplaceAvailable=false, fireplacePlaying=false;
@@ -236,6 +250,7 @@ void updateTrainDistanceVolume(){
 }
 glm::vec3 exteriorSnowmanPosition{0.0f};
 GLuint program=0; Mesh box,softBox,sphere,cylinder,cone,foliage,ribbon,hemisphere,disk,plazaStones,cabinRoof,winterBase;
+GLint sceneModelLocation=-1,sceneColorLocation=-1;
 GLuint cabinProgram=0,cabinTextures[6]={0,0,0,0,0,0};
 int currentCabin=0;
 bool insideCabin=false;
@@ -382,13 +397,13 @@ void drawCabinPanorama(const glm::mat4& view,const glm::mat4& projection){
     box.draw();if(cull)glEnable(GL_CULL_FACE);
     glBindTexture(GL_TEXTURE_CUBE_MAP,0);glDepthMask(GL_TRUE);glEnable(GL_DEPTH_TEST);
 }
-void draw(const Mesh& m,glm::vec3 pos,glm::vec3 scale,glm::vec3 color){glm::mat4 model=glm::translate(villageTransform,pos);model=glm::scale(model,scale);glUniformMatrix4fv(glGetUniformLocation(program,"uModel"),1,GL_FALSE,glm::value_ptr(model));glUniform3fv(glGetUniformLocation(program,"uColor"),1,glm::value_ptr(color));m.draw();}
+void draw(const Mesh& m,glm::vec3 pos,glm::vec3 scale,glm::vec3 color){glm::mat4 model=glm::translate(villageTransform,pos);model=glm::scale(model,scale);glUniformMatrix4fv(sceneModelLocation,1,GL_FALSE,glm::value_ptr(model));glUniform3fv(sceneColorLocation,1,glm::value_ptr(color));m.draw();}
 void drawRotated(const Mesh& m, glm::vec3 pos, glm::vec3 scale, glm::vec3 color, float yaw) {
     glm::mat4 model = glm::translate(villageTransform, pos);
     model = glm::rotate(model, yaw, glm::vec3(0, 1, 0));
     model = glm::scale(model, scale);
-    glUniformMatrix4fv(glGetUniformLocation(program, "uModel"), 1, GL_FALSE, glm::value_ptr(model));
-    glUniform3fv(glGetUniformLocation(program, "uColor"), 1, glm::value_ptr(color));
+    glUniformMatrix4fv(sceneModelLocation, 1, GL_FALSE, glm::value_ptr(model));
+    glUniform3fv(sceneColorLocation, 1, glm::value_ptr(color));
     m.draw();
 }
 void drawLightWire(glm::vec3 from, glm::vec3 to) {
@@ -1031,7 +1046,7 @@ void drawSnowGlobeBase() {
         draw(sphere,{x,-1.18f,z},{.075f,.075f,.075f},white);
     }
 }
-void renderScene(const glm::mat4& view,const glm::mat4& proj,const glm::vec3& eye){glUseProgram(program);glUniformMatrix4fv(glGetUniformLocation(program,"uView"),1,GL_FALSE,glm::value_ptr(view));glUniformMatrix4fv(glGetUniformLocation(program,"uProjection"),1,GL_FALSE,glm::value_ptr(proj));glUniform3fv(glGetUniformLocation(program,"uCameraPosition"),1,glm::value_ptr(eye));glUniform3f(glGetUniformLocation(program,"uLightDirection"),-0.4f,-1.0f,-0.3f);glUniform1f(glGetUniformLocation(program,"uAmbient"),state.night?.12f:.35f);glUniform1f(glGetUniformLocation(program,"uAlpha"),1.0f);
+void renderScene(const glm::mat4& view,const glm::mat4& proj,const glm::vec3& eye){glUseProgram(program);sceneModelLocation=glGetUniformLocation(program,"uModel");sceneColorLocation=glGetUniformLocation(program,"uColor");glUniformMatrix4fv(glGetUniformLocation(program,"uView"),1,GL_FALSE,glm::value_ptr(view));glUniformMatrix4fv(glGetUniformLocation(program,"uProjection"),1,GL_FALSE,glm::value_ptr(proj));glUniform3fv(glGetUniformLocation(program,"uCameraPosition"),1,glm::value_ptr(eye));glUniform3f(glGetUniformLocation(program,"uLightDirection"),-0.4f,-1.0f,-0.3f);glUniform1f(glGetUniformLocation(program,"uAmbient"),state.night?.12f:.35f);glUniform1f(glGetUniformLocation(program,"uAlpha"),1.0f);
  if(state.firstPerson)drawInteriorVillage();
  if(!state.firstPerson){
   draw(disk,{0,-.225f,0},{9.4f,.18f,9.4f},{.84f,.91f,1});

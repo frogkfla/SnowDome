@@ -162,13 +162,13 @@ namespace {
         const bool down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
         const bool active = down && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         cursorTargetValid = active && cursorToDome(window, x, y, cursorTarget);
-        float target = cursorTargetValid ? .72f : 0.f;
+        float target = 0.f; // A stationary mouse is not a shake.
         glm::vec3 desiredWind(0.f);
         if (active && shakeWasActive) {
             const float dx = static_cast<float>((x - previousMouseX) / elapsed);
             const float dy = static_cast<float>((previousMouseY - y) / elapsed);
             const float speed = std::sqrt(dx * dx + dy * dy);
-            target = glm::max(target, glm::clamp((speed - 30.f) / 650.f, 0.f, 1.f));
+            target = glm::max(target, glm::clamp((speed - 8.f) / 260.f, 0.f, 1.f));
             if (speed > 1.f) {
                 desiredWind = (screenRight * dx + screenUp * dy) * (target / speed);
                 shakeDirection = dx / speed;
@@ -178,7 +178,7 @@ namespace {
         previousMouseY = y;
         shakeWasActive = active;
         rightWasDown = active;
-        const float rate = target > shakeStrength ? 12.f : 5.f;
+        const float rate = target > shakeStrength ? 22.f : 2.2f;
         const float response = 1.f - std::exp(-rate * dt);
         shakeStrength += (target - shakeStrength) * response;
         shakeWind += (desiredWind - shakeWind) * (1.f - std::exp(-12.f * dt));
@@ -231,11 +231,13 @@ namespace {
     float heights[Grid][Grid] = {};
     float roofSnow = 0.0f;
     float nightBlend = 0.f;
-    struct Shed { glm::vec3 p, v; float size; };
+    struct Shed { glm::vec3 p, v; float size; bool fromStructure = false; float age = 0.f; };
     std::vector<Shed> shed;
     float shedBudget = 0.f;
     float slideTimer = 0.f, iceGrowth = 0.f;
-    constexpr std::size_t ShedMax = 180;
+    constexpr std::size_t ShedMax = 850;
+    constexpr std::size_t StructureShedMax = 580;
+    constexpr std::size_t GroundShedMax = 270;
     float treeSnow = 0.0f;
     constexpr float TreeX = 1.55f, TreeZ = -.5f;
     constexpr float TreeY[3] = { 1.05f, 1.65f, 2.15f };
@@ -324,10 +326,23 @@ namespace {
         for (int i = 0;i < count;++i) { p[i] = lights[i].posRadius;d[i] = lights[i].directionCone;c[i] = lights[i].colorPower; }
         if (count) { glUniform4fv(glGetUniformLocation(program, "vLightPos[0]"), count, glm::value_ptr(p[0]));glUniform4fv(glGetUniformLocation(program, "vLightDir[0]"), count, glm::value_ptr(d[0]));glUniform4fv(glGetUniformLocation(program, "vLightColor[0]"), count, glm::value_ptr(c[0])); }
     }
-    struct SnowSurface { glm::vec3 center, scale; float yaw; bool cone; int group; };
+    struct SnowSurface { glm::vec3 center, scale; float yaw; bool cone; int group; bool active = true; bool foliage = false; int roundedRoof = 0; int trainCar = -1; };
+    // Stable per-car profiles: different exposure, maximum depth and footprint.
+    float trainSnowCapacity(const SnowSurface& o) {
+        constexpr float caps[] = { .76f, .96f, .48f, .82f, .61f };
+        return o.trainCar >= 0 ? caps[o.trainCar % 5] : 1.f;
+    }
+    float trainSnowRate(const SnowSurface& o) {
+        constexpr float rates[] = { .82f, 1.12f, .58f, .91f, .73f };
+        return o.trainCar >= 0 ? rates[o.trainCar % 5] : 1.f;
+    }
+    // 1: station, 2: locomotive, 3: passenger carriage.
+    bool roundedRoofSlabs = false;
     std::vector<SnowSurface> villageSurfaces;
     std::vector<float> surfaceSnow;
     std::vector<float> pendingSurfaceSnow;
+    std::vector<float> shakeSurfaceLoss, shakeSurfaceCredit;
+    float surfaceShakeRecovery = 0.f;
     float snowfallAge = 0.f;
     // Accelerated presentation timing, not an instant white coating.
     constexpr float SnowStartDelay = 2.5f;
@@ -348,22 +363,28 @@ namespace {
             const float vertical = firstPerson ? 1.f : 1.35f;
             add({ 0,(.85f + t * 4.9f) * vertical,Village::PlazaCenterZ },
                 { (2.35f - t * 1.72f) * horizontal,(1.55f - t * .48f) * vertical,(2.35f - t * 1.72f) * horizontal }, 0, true, 1);
+            villageSurfaces.back().foliage = true;
         }
         for (int i = 0;i < 8;++i) {
             float a = 6.2831853f * i / 8.f, x = std::sin(a) * Village::OuterTreeRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::OuterTreeRadius;
             const float k = .62f;
-            add({ x,1.f * k,z }, { .85f * k,1.5f * k,.85f * k }, 0, true, 1);
-            add({ x,1.65f * k,z }, { .62f * k,1.25f * k,.62f * k }, 0, true, 1);
+            add({ x,1.f * k,z }, { .85f * k,1.5f * k,.85f * k }, 0, true, 1); villageSurfaces.back().foliage = true;
+            add({ x,1.65f * k,z }, { .62f * k,1.25f * k,.62f * k }, 0, true, 1); villageSurfaces.back().foliage = true;
             add({ x,2.12f * k,z }, { .40f * k,.95f * k,.40f * k }, 0, true, 1);
+            add({ x,1.34f * k,z }, { .69f * k,.75f * k,.69f * k }, 0, true, 1); villageSurfaces.back().foliage = true;
+            add({ x,1.83f * k,z }, { .48f * k,.57f * k,.48f * k }, 0, true, 1); villageSurfaces.back().foliage = true;
         }
         add({ Village::StationX - .02f * std::sin(Village::StationYaw),1.91f,
               Village::StationZ - .02f * std::cos(Village::StationYaw) },
             { 2.25f,.05f,1.02f }, Village::StationYaw, false, 2);
+        villageSurfaces.back().roundedRoof = 1;
         for (int i = 0;i < Village::TrainCarCount;++i) {
             float a = time * Village::TrainAngularSpeed - i * Village::TrainCarSpacing;
             float x = std::sin(a) * Village::TrainRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::TrainRadius;
             if (i == 0) add({ x - .43f * std::cos(a),1.18f,z + .43f * std::sin(a) }, { .62f,.10f,.90f }, a, false, 2);
             else add({ x,Village::TrainRoofHeight,z }, { 1.40f,.025f,.96f }, a, false, 2);
+            villageSurfaces.back().roundedRoof = i == 0 ? 2 : 3;
+            villageSurfaces.back().trainCar = i;
         }
         // Smaller horizontal surfaces use the same positions as the visible village.
         for (int i = 0;i < 6;++i) {
@@ -375,12 +396,14 @@ namespace {
             homePart({ -.58f * 1.22f,1.91f * 1.9f,-.32f * 1.22f }, { .31f * 1.22f,.08f * 1.9f,.31f * 1.22f }, 2);
             homePart({ 0,.95f * 1.9f,.84f * 1.22f }, { .74f * 1.22f,.28f * 1.9f,.46f * 1.22f }, 3);
             const float giftRadius = firstPerson ? Village::InnerGiftRadius : Village::ExteriorGiftRadius;
-            for (float zoff : {-.125f, .125f})
-                add({ std::sin(a) * giftRadius,.18f,Village::PlazaCenterZ + std::cos(a) * giftRadius + zoff }, { .42f,.36f,.15f }, 0, false, 2);
+            for (float xoff : {-.125f, .125f}) for (float zoff : {-.125f, .125f})
+                add({ std::sin(a) * giftRadius + xoff,.18f,Village::PlazaCenterZ + std::cos(a) * giftRadius + zoff }, { .15f,.36f,.15f }, 0, false, 2);
             if (i != 0) {
                 const float b = 6.2831853f * (i + .5f) / 6.f, byaw = b + 3.1415926f;
                 const glm::vec3 bench(std::sin(b) * Village::BenchRadius, 0, Village::PlazaCenterZ + std::cos(b) * Village::BenchRadius);
                 for (float z : {-.14f, 0.f, .14f}) add(bench + glm::vec3(std::sin(byaw) * z, .23f, std::cos(byaw) * z), { 1.18f,.08f,.12f }, byaw, false, 2);
+                add(bench + glm::vec3(-.19f * std::sin(byaw), .67f, -.19f * std::cos(byaw)), { 1.20f,.04f,.12f }, byaw, false, 2);
+                for (float side : {-.48f, .48f}) add(bench + glm::vec3(side * std::cos(byaw), .36f, -side * std::sin(byaw)), { .07f,.05f,.42f }, byaw, false, 2);
                 add({ std::sin(b) * Village::PlazaLampRadius,1.15f,Village::PlazaCenterZ + std::cos(b) * Village::PlazaLampRadius }, { .23f,.15f,.23f }, 0, true, 2);
             }
         }
@@ -392,79 +415,321 @@ namespace {
             const float a = Village::StationYaw, r = 8.5f;
             add({ std::sin(a) * r + std::cos(a) * side,1.15f,Village::PlazaCenterZ + std::cos(a) * r - std::sin(a) * side }, { .23f,.15f,.23f }, 0, true, 2);
         }
+        // Keep indices stable across both camera modes; extra trees exist outside only.
+        for (int i = 1;i < 6;++i) {
+            const float a = 6.2831853f * i / 6.f + Village::ExtraTreeAngleOffset;
+            const float x = std::sin(a) * Village::ExtraTreeRadius, z = Village::PlazaCenterZ + std::cos(a) * Village::ExtraTreeRadius, k = .80f;
+            add({ x,1.f * k,z }, { .85f * k,1.5f * k,.85f * k }, 0, true, 1); villageSurfaces.back().foliage = true; villageSurfaces.back().active = !firstPerson;
+            add({ x,1.65f * k,z }, { .62f * k,1.25f * k,.62f * k }, 0, true, 1); villageSurfaces.back().foliage = true; villageSurfaces.back().active = !firstPerson;
+            add({ x,2.12f * k,z }, { .40f * k,.95f * k,.40f * k }, 0, true, 1); villageSurfaces.back().active = !firstPerson;
+            add({ x,1.34f * k,z }, { .69f * k,.75f * k,.69f * k }, 0, true, 1); villageSurfaces.back().foliage = true; villageSurfaces.back().active = !firstPerson;
+            add({ x,1.83f * k,z }, { .48f * k,.57f * k,.48f * k }, 0, true, 1); villageSurfaces.back().foliage = true; villageSurfaces.back().active = !firstPerson;
+        }
         if (surfaceSnow.size() != villageSurfaces.size()) {
             surfaceSnow.assign(villageSurfaces.size(), 0.f);
             pendingSurfaceSnow.assign(villageSurfaces.size(), 0.f);
+            shakeSurfaceLoss.assign(villageSurfaces.size(), 0.f);
+            shakeSurfaceCredit.assign(villageSurfaces.size(), 0.f);
         }
     }
     glm::vec2 surfaceLocal(const SnowSurface& o, float x, float z) {
         float dx = x - o.center.x, dz = z - o.center.z, c = std::cos(o.yaw), q = std::sin(o.yaw);
         return { c * dx - q * dz,q * dx + c * dz };
     }
+    constexpr int FoliageSegments = 48, FoliageRings = 12;
+    const glm::vec3& foliageVertex(int j, int k) {
+        static const auto mesh = [] {
+            std::vector<glm::vec3> v;
+            for (int a = 0;a <= FoliageSegments;++a) for (int b = 0;b <= FoliageRings;++b) {
+                const float angle = 6.2831853f * a / FoliageSegments, t = float(b) / FoliageRings;
+                const float r = (1.f - t) * (1.f + .055f * std::sin(angle * 7.f + b * .7f) + .025f * std::sin(angle * 13.f)) * (.92f + .08f * std::cos(t * 3.1415926f * 8.f));
+                v.emplace_back(r * std::cos(angle), t - .5f, r * std::sin(angle));
+            }
+            return v;
+            }();
+        return mesh[j * (FoliageRings + 1) + k];
+    }
+    float crossXZ(glm::vec2 a, glm::vec2 b) { return a.x * b.y - a.y * b.x; }
+    float foliageTop(glm::vec2 p) {
+        if (glm::dot(p, p) > 1.08f * 1.08f) return -100.f;
+        if (glm::dot(p, p) < 1e-12f) return .5f;
+        float a = std::atan2(p.y, p.x); if (a < 0.f)a += 6.2831853f;
+        const int j = glm::clamp(int(a * FoliageSegments / 6.2831853f), 0, FoliageSegments - 1);
+        float best = -100.f;
+        auto tri = [&](glm::vec3 A, glm::vec3 B, glm::vec3 C) {
+            const glm::vec2 ab(B.x - A.x, B.z - A.z), ac(C.x - A.x, C.z - A.z), ap(p.x - A.x, p.y - A.z);
+            const float det = crossXZ(ab, ac); if (std::abs(det) < 1e-9f)return;
+            const float u = crossXZ(ap, ac) / det, v = crossXZ(ab, ap) / det;
+            if (u >= -1e-5f && v >= -1e-5f && u + v <= 1.00001f)best = glm::max(best, A.y + u * (B.y - A.y) + v * (C.y - A.y));
+            };
+        for (int k = 0;k < FoliageRings;++k) {
+            const auto A = foliageVertex(j, k), B = foliageVertex(j + 1, k), C = foliageVertex(j + 1, k + 1), D = foliageVertex(j, k + 1);
+            tri(A, D, C);tri(A, C, B);
+        }
+        return best;
+    }
+    // Soft, asymmetric rounded-rectangle snowdrifts. The same profile is used
+    // by the visible mesh, the falling-particle collision and the shake emitter.
+    bool hasPermanentRoofSnow(const SnowSurface& o) {
+        return roundedRoofSlabs && (o.roundedRoof == 1 || o.roundedRoof == 3);
+    }
+    float roundedRoofBase(const SnowSurface& o) {
+        if (hasPermanentRoofSnow(o)) {
+            // Actual brown station roof and green carriage roof top, in village units.
+            return o.center.y - (o.roundedRoof == 1 ? .19f : .01f) * VillageScale;
+        }
+        return o.center.y + o.scale.y * .5f;
+    }
+    glm::vec2 roundedRoofHalf(const SnowSurface& o, float h) {
+        const float f = hasPermanentRoofSnow(o) ? .88f + .17f * h : .96f * std::sqrt(glm::max(0.f, h));
+        if (o.roundedRoof == 3) {
+            constexpr float length[] = { 1.f,1.04f,.82f,.96f,.89f };
+            constexpr float width[] = { 1.f,1.01f,.88f,.96f,.91f };
+            const int car = o.trainCar % 5;
+            return glm::vec2(o.scale.x * length[car], o.scale.z * width[car]) * (.5f * f);
+        }
+        return glm::vec2(o.scale.x, o.scale.z) * (.5f * f);
+    }
+    float roundedRoofEdge(float angle, std::size_t i) {
+        const float c = std::abs(std::cos(angle)), q = std::abs(std::sin(angle));
+        const float outline = 1.f / std::pow(std::pow(c, 5.f) + std::pow(q, 5.f), .2f);
+        const float wave = .965f + .021f * std::sin(3.f * angle + float(i) * .83f)
+            + .014f * std::cos(7.f * angle - float(i) * .57f);
+        return outline * wave;
+    }
+    float roundedRoofLift(const SnowSurface& o, std::size_t i, float h, float a, float r) {
+        if (r >= 1.f) return 0.f;
+        const float baseline = !hasPermanentRoofSnow(o) ? 0.f :
+            (o.roundedRoof == 1 ? .215f : .055f * trainSnowCapacity(o)) * VillageScale;
+        const float extra = (o.roundedRoof == 1 ? .043f : (o.roundedRoof == 2 ? .035f : .040f)) * h;
+        const float dome = std::pow(glm::max(0.f, 1.f - r * r), .62f);
+        const float x = r * std::cos(a), z = r * std::sin(a);
+        const float ripple = .96f + .065f * std::sin(4.2f * x + 1.7f * z + float(i) * .9f)
+            + .045f * std::cos(3.1f * z - 2.5f * x + float(i) * .7f);
+        return (baseline + extra) * dome * ripple;
+    }
+    glm::vec2 roundedRoofXZ(const SnowSurface& o, std::size_t i, float h, float a, float r) {
+        const auto half = roundedRoofHalf(o, h);
+        const float e = roundedRoofEdge(a, i) * r;
+        return glm::vec2(half.x * std::cos(a) * e, half.y * std::sin(a) * e);
+    }
     float surfaceY(const SnowSurface& o, float x, float z) {
+        if (!o.active) return -100.f;
         glm::vec2 p = surfaceLocal(o, x, z);
         if (o.group == 0 || o.group == 3) {
             if (std::abs(p.x) > o.scale.x * .5f || std::abs(p.y) > o.scale.z * .5f) return -100.f;
             return o.center.y + o.scale.y * (.5f - 2.f * std::abs(p.x) / o.scale.x);
         }
-        if (o.cone) { float r = glm::length(glm::vec2(p.x / o.scale.x, p.y / o.scale.z));if (r > 1.f)return -100.f;return o.center.y + o.scale.y * (.5f - r); }
+        if (o.cone) {
+            const glm::vec2 q(p.x / o.scale.x, p.y / o.scale.z);
+            if (o.foliage) { const float y = foliageTop(q);return y < -99.f ? -100.f : o.center.y + o.scale.y * y; }
+            const float r = glm::length(q);if (r > 1.f)return -100.f;return o.center.y + o.scale.y * (.5f - r);
+        }
+        if (o.roundedRoof) {
+            const float hx = hasPermanentRoofSnow(o) ? (o.roundedRoof == 1 ? 2.45f : 1.50f) * VillageScale * .5f : o.scale.x * .5f;
+            const float hz = hasPermanentRoofSnow(o) ? (o.roundedRoof == 1 ? 1.18f : 1.04f) * VillageScale * .5f : o.scale.z * .5f;
+            if (std::abs(p.x) > hx || std::abs(p.y) > hz) return -100.f;
+            return roundedRoofBase(o);
+        }
         if (std::abs(p.x) > o.scale.x * .5f || std::abs(p.y) > o.scale.z * .5f)return -100.f;
         return o.center.y + o.scale.y * .5f;
     }
-    // Sweep the falling segment, including horizontal drift, against the caps.
-    bool objectLanding(glm::vec3 before, glm::vec3 after, bool accumulate) {
+    float snowContactY(std::size_t i, float x, float z) {
+        const auto& o = villageSurfaces[i];
+        const float y = surfaceY(o, x, z), h = surfaceSnow[i];
+        if (y < -99.f)return y;
+        const auto p = surfaceLocal(o, x, z);
+        if (o.roundedRoof) {
+            if (h < .012f && !hasPermanentRoofSnow(o))return y;
+            const auto half = roundedRoofHalf(o, h);
+            if (half.x < .0001f || half.y < .0001f)return y;
+            const glm::vec2 q(p.x / half.x, p.y / half.y);
+            const float a = std::atan2(q.y, q.x);
+            const float r = glm::length(q) / roundedRoofEdge(a, i);
+            return y + roundedRoofLift(o, i, h, a, r);
+        }
+        if (h < .012f)return y;
+        if (o.cone) {
+            const float r = glm::length(glm::vec2(p.x / o.scale.x, p.y / o.scale.z));
+            const float a = std::atan2(p.y / o.scale.z, p.x / o.scale.x);
+            const float threshold = .035f + .25f * (.5f + .5f * std::sin(a * 4.f + float(i) * 1.73f)) + .11f * (.5f + .5f * std::cos(a * 7.f - float(i)));
+            const float cover = o.group == 1 ? glm::smoothstep(threshold, threshold + .38f, h) * h : glm::smoothstep(.02f, .65f, h);
+            const float t = glm::clamp(.5f - (y - o.center.y) / o.scale.y, 0.f, 1.f);
+            const float radial = o.foliage ? t : r;
+            const float outer = .985f, inner = outer * (1.f - (o.group == 1 ? .72f : 1.f) * cover);
+            if (radial < inner || radial>1.01f || cover < .001f)return y;
+            const bool central = o.group == 1 && i >= 6 && i < 13;
+            const float u = glm::clamp((radial - inner) / glm::max(.001f, outer - inner), 0.f, 1.f);
+            const float thick = glm::min(o.scale.x * (central ? .32f : .22f), central ? .095f : .052f) * h;
+            return y + cover * (.0025f + thick * (.22f + .78f * std::sin(3.1415926f * u)) * (.9f + .1f * std::cos(a * 7.f + u * 4.f)));
+        }
+        const float f = h;
+        if (o.group == 0 || o.group == 3) {
+            const float w = o.scale.x * .5f * f;
+            if (std::abs(p.x) > w || std::abs(p.y) > o.scale.z * .495f)return y;
+            const float u = std::abs(p.x) / glm::max(w, .0001f);
+            return y + .001f + glm::min(.045f, o.scale.y * .13f) * h * (.20f + .80f * (1.f - u * u)) * (.91f + .09f * std::cos(p.y * 21.f + float(i)));
+        }
+        const float w = o.scale.x * .49f * f, d = o.scale.z * .49f * f;
+        if (std::abs(p.x) > w || std::abs(p.y) > d)return y;
+        const float a = p.x / glm::max(w, .0001f), b = p.y / glm::max(d, .0001f);
+        return y + .0008f + glm::min(.025f, glm::min(o.scale.x, o.scale.z) * .18f) * h * (.18f + .82f * glm::max(0.f, (1.f - a * a) * (1.f - b * b))) * (.90f + .10f * std::cos(a * 9.f + b * 7.f + float(i)));
+    }
+    // Detect the first crossing of the upper surface and its snow cap.
+    bool objectLanding(glm::vec3 before, glm::vec3 after, bool accumulate,
+        glm::vec3* contact = nullptr, bool redeposit = false) {
         if (after.y >= before.y) return false;
-        int best = -1; float earliest = 2.f;
-        for (std::size_t i = 0; i < villageSurfaces.size(); ++i) {
-            const auto& o = villageSurfaces[i];
-            if (glm::min(before.x, after.x) > o.center.x + o.scale.x + o.scale.z || glm::max(before.x, after.x) < o.center.x - o.scale.x - o.scale.z || glm::min(before.z, after.z) > o.center.z + o.scale.x + o.scale.z || glm::max(before.z, after.z) < o.center.z - o.scale.x - o.scale.z) continue;
-            for (int k = 1;k <= 4;++k) {
-                float t = float(k) / 4.f; glm::vec3 p = glm::mix(before, after, t);
-                float y = surfaceY(o, p.x, p.z);
-                if (y > -99.f && before.y >= y && p.y <= y && t < earliest) { earliest = t;best = int(i);break; }
+        int best = -1; float earliest = 2.f; glm::vec3 hit(0.f);
+        for (std::size_t i = 0;i < villageSurfaces.size();++i) {
+            const auto& o = villageSurfaces[i]; if (!o.active) continue;
+            const float extent = o.scale.x + o.scale.z;
+            // Reject vertically distant surfaces before expensive foliage queries.
+            if (after.y > o.center.y + o.scale.y * .5f + .12f || before.y < o.center.y - o.scale.y * .5f) continue;
+            if (glm::min(before.x, after.x) > o.center.x + extent || glm::max(before.x, after.x) < o.center.x - extent ||
+                glm::min(before.z, after.z) > o.center.z + extent || glm::max(before.z, after.z) < o.center.z - extent) continue;
+            const int steps = glm::clamp(int(std::ceil(glm::length(after - before) / .025f)), 2, 8);
+            for (int k = 1;k <= steps;++k) {
+                const float t = float(k) / steps; if (t >= earliest) break;
+                glm::vec3 p = glm::mix(before, after, t), prev = glm::mix(before, after, float(k - 1) / steps);
+                const float y = snowContactY(i, p.x, p.z), py = snowContactY(i, prev.x, prev.z);
+                if (y < -99.f || p.y>y || prev.y < (py > -99.f ? py : y)) continue;
+                float lo = float(k - 1) / steps, hi = t;
+                for (int j = 0;j < 6;++j) { float m = (lo + hi) * .5f; auto q = glm::mix(before, after, m);float sy = snowContactY(i, q.x, q.z);if (sy > -99.f && q.y <= sy)hi = m;else lo = m; }
+                earliest = hi; best = int(i); hit = glm::mix(before, after, hi);hit.y = snowContactY(i, hit.x, hit.z) + .002f;break;
             }
         }
         if (best < 0)return false;
-        if (accumulate) pendingSurfaceSnow[best] = glm::min(.18f,
-            pendingSurfaceSnow[best] + .0033f * DepositScale);
+        if (contact)*contact = hit;
+        if (accumulate) {
+            if (redeposit) {
+                if (!rightWasDown && surfaceShakeRecovery <= 0.f) surfaceSnow[best] = glm::min(trainSnowCapacity(villageSurfaces[best]), surfaceSnow[best] + .0015f);
+                else pendingSurfaceSnow[best] = glm::min(.18f, pendingSurfaceSnow[best] + .0015f);
+            }
+            else pendingSurfaceSnow[best] = glm::min(.18f, pendingSurfaceSnow[best] + .0033f * DepositScale);
+        }
         return true;
     }
+
     bool groundBlocked(float x, float z) {
         for (int i = 0;i < 6;++i) {
             float a = 6.2831853f * i / 6.f;glm::vec3 c = villageToSnow({ std::sin(a) * Village::HomeRadius,0,Village::PlazaCenterZ + std::cos(a) * Village::HomeRadius });
             float dx = x - c.x, dz = z - c.z, cs = std::cos(a), sn = std::sin(a);
-            if (std::abs(cs * dx - sn * dz) < .88f * VillageScale && std::abs(sn * dx + cs * dz) < .74f * VillageScale)return true;
+            if (std::abs(cs * dx - sn * dz) < .85f * 1.22f * VillageScale && std::abs(sn * dx + cs * dz) < .70f * 1.22f * VillageScale)return true;
         }
         // Keep rail tracks visible and avoid burying the station platform.
         if (std::abs(std::sqrt(x * x + z * z) - Village::TrainRadius * VillageScale) < .44f * VillageScale)return true;
         glm::vec3 st = villageToSnow({ Village::StationX,0,Village::StationZ });
-        return std::abs(x - st.x) < 1.25f * VillageScale && std::abs(z - st.z) < .37f * VillageScale;
+        const float dx = x - st.x, dz = z - st.z, c = std::cos(Village::StationYaw), s = std::sin(Village::StationYaw);
+        return std::abs(c * dx - s * dz) < 1.25f * VillageScale && std::abs(s * dx + c * dz) < .36f * VillageScale;
     }
     void updateVillageSnow(const SceneState& state, float dt) {
         refreshVillageSurfaces(state.timeSeconds, state.firstPerson);
         if (state.snowEnabled && accumulation) snowfallAge += dt;
         else snowfallAge = 0.f;
         const float ramp = glm::smoothstep(SnowStartDelay, 7.f, snowfallAge);
+        const bool shaking = rightWasDown && shakeStrength > .10f;
+        if (shaking) surfaceShakeRecovery = 4.0f;
+        else surfaceShakeRecovery = glm::max(0.f, surfaceShakeRecovery - dt);
+        if (!rightWasDown && surfaceShakeRecovery <= 0.f) {
+            std::fill(shakeSurfaceLoss.begin(), shakeSurfaceLoss.end(), 0.f);
+            std::fill(shakeSurfaceCredit.begin(), shakeSurfaceCredit.end(), 0.f);
+        }
+        std::size_t structureCount = 0;
+        for (const auto& q : shed) if (q.fromStructure) ++structureCount;
         float roof = 0.f, tree = 0.f;int nr = 0, nt = 0;
         for (std::size_t i = 0;i < surfaceSnow.size();++i) {
             auto& h = surfaceSnow[i];
-            if (accumulation && state.snowEnabled && ramp > 0.f) {
+            if (!villageSurfaces[i].active) continue;
+            if (accumulation && state.snowEnabled && ramp > 0.f && surfaceShakeRecovery <= 0.f) {
                 // Meter impacts over time so a burst cannot whiten a whole tree layer.
                 const float caught = glm::min(pendingSurfaceSnow[i], dt * .0099f * ramp);
                 pendingSurfaceSnow[i] -= caught;
                 const float variation = .86f + .14f * std::sin(float(i) * 2.399963f);
                 const float rate = villageSurfaces[i].group == 1 ? .0352f : .033f;
-                h += dt * rate * variation * ramp + caught;
+                h += (dt * rate * variation * ramp + caught) * trainSnowRate(villageSurfaces[i]);
             }
             else if (!state.snowEnabled || !accumulation) {
                 pendingSurfaceSnow[i] = 0.f;
             }
             h -= dt * (.0005f + .003f * (1.f - nightBlend)) * (state.snowEnabled ? .2f : 1.f);
-            if (shakeStrength > .35f && rightWasDown) {
-                float removed = glm::min(h, dt * .10f * shakeStrength);h -= removed;
-                if (removed > 0.f && shed.size() < ShedMax && randomFloat(0.f, 1.f) < dt * 3.f) { const auto& o = villageSurfaces[i];float a = randomFloat(0.f, 6.2831853f), r = o.cone ? .88f : .42f;glm::vec3 p = o.center + glm::vec3(std::cos(a) * o.scale.x * r, 0, std::sin(a) * o.scale.z * r);p.y = surfaceY(o, p.x, p.z) + .025f;if (p.y > 0.f)shed.push_back({ p,glm::vec3(std::cos(a) * .35f,.07f,std::sin(a) * .35f),1.4f }); }
+            // Emit small bursts from the actual visible cap, not from inside the mesh.
+            // Each gesture removes at most 58% of the initial cap; the rest stays attached.
+            const float lossLimit = .58f * (glm::max(0.f, h) + shakeSurfaceLoss[i]);
+            if (shaking && h > .025f && shakeSurfaceLoss[i] < lossLimit) {
+                const auto& o = villageSurfaces[i];
+                const bool central = o.group == 1 && i >= 6 && i < 13;
+                const bool roofCap = o.group == 0 || o.group == 3;
+                const float rate = central ? 15.f : (roofCap ? 12.f : (o.group == 1 ? 7.f : 5.f));
+                shakeSurfaceCredit[i] = glm::min(1.5f, shakeSurfaceCredit[i] + dt * rate * shakeStrength);
+                if (shakeSurfaceCredit[i] >= 1.f && structureCount < StructureShedMax && shed.size() < ShedMax) {
+                    shakeSurfaceCredit[i] -= 1.f;
+                    const float angle = randomFloat(0.f, 6.2831853f);
+                    const float c = std::cos(o.yaw), q = std::sin(o.yaw);
+                    float x = 0.f, z = 0.f, lift = .012f;
+                    glm::vec3 direction(0.f);
+                    if (o.cone) {
+                        float r = randomFloat(.89f, .97f);
+                        if (o.foliage) {
+                            const float a = angle * FoliageSegments / 6.2831853f;
+                            const int j = glm::clamp(int(a), 0, FoliageSegments - 1);
+                            const auto edge = glm::mix(foliageVertex(j, 0), foliageVertex(j + 1, 0), a - j);
+                            r *= glm::length(glm::vec2(edge.x, edge.z));
+                        }
+                        x = std::cos(angle) * o.scale.x * r;
+                        z = std::sin(angle) * o.scale.z * r;
+                        const float thick = glm::min(o.scale.x * (central ? .32f : .22f), central ? .095f : .052f) * h;
+                        lift += thick;
+                        direction = glm::vec3(std::cos(angle), 0.f, std::sin(angle));
+                    }
+                    else if (roofCap) {
+                        const float side = randomFloat(0.f, 1.f) < .5f ? -1.f : 1.f;
+                        x = side * o.scale.x * .5f * glm::clamp(h, 0.f, 1.f) * randomFloat(.72f, .98f);
+                        z = randomFloat(-.44f, .44f) * o.scale.z;
+                        lift += glm::min(.045f, o.scale.y * .13f) * h;
+                        direction = glm::vec3(side, 0.f, 0.f);
+                    }
+                    else if (o.roundedRoof) {
+                        const auto pos = roundedRoofXZ(o, i, h, angle, randomFloat(.62f, .88f));
+                        x = pos.x;z = pos.y;
+                        direction = glm::vec3(std::cos(angle), 0.f, std::sin(angle));
+                    }
+                    else {
+                        x = std::cos(angle) * o.scale.x * .45f * h;
+                        z = std::sin(angle) * o.scale.z * .45f * h;
+                        lift += glm::min(.025f, glm::min(o.scale.x, o.scale.z) * .18f) * h;
+                        direction = glm::vec3(std::cos(angle), 0.f, std::sin(angle));
+                    }
+                    glm::vec3 p = o.center + glm::vec3(c * x + q * z, 0.f, -q * x + c * z);
+                    p.y = snowContactY(i, p.x, p.z) + glm::max(.018f, lift * .45f);
+                    glm::vec3 outward(c * direction.x + q * direction.z, 0.f, -q * direction.x + c * direction.z);
+                    // Find an exposed point rather than emitting behind an overlapping bough.
+                    bool exposed = p.y > 0.f && glm::length(p) < SnowRadius - .05f;
+                    for (std::size_t j = 0; exposed && j < villageSurfaces.size(); ++j) {
+                        if (j == i) continue;
+                        const auto& other = villageSurfaces[j];
+                        const float bottom = other.center.y - other.scale.y * .5f;
+                        if (!other.active || bottom >= p.y || p.y > other.center.y + other.scale.y * .5f + .12f) continue;
+                        const float extent = other.scale.x + other.scale.z;
+                        if (std::abs(p.x - other.center.x) > extent || std::abs(p.z - other.center.z) > extent) continue;
+                        const float top = snowContactY(j, p.x, p.z);
+                        if (top > p.y + .008f && bottom < p.y) exposed = false;
+                    }
+                    if (exposed) {
+                        const float removed = glm::min(h * .38f, glm::min((central ? .135f : (roofCap ? .125f : .095f)) * shakeStrength, lossLimit - shakeSurfaceLoss[i]));
+                        h -= removed;
+                        shakeSurfaceLoss[i] += removed;
+                        const int burst = central ? 6 : (roofCap ? 5 : 3);
+                        for (int k = 0;k < burst && structureCount < StructureShedMax && shed.size() < ShedMax;++k) {
+                            glm::vec3 start = p + outward * (.008f + .009f * k) + glm::vec3(0.f, .008f * k, 0.f);
+                            const float radius = glm::length(start);if (radius > SnowRadius - .04f)start *= (SnowRadius - .04f) / radius;
+                            glm::vec3 v = outward * randomFloat(1.20f, 1.95f) + glm::vec3(randomFloat(-.24f, .24f), randomFloat(.68f, 1.30f), randomFloat(-.24f, .24f)) + shakeWind * .50f;
+                            shed.push_back({ start,v,randomFloat(2.0f,3.0f),true,0.f });
+                            ++structureCount;
+                        }
+                    }
+                }
             }
-            h = glm::clamp(h, 0.f, 1.f);
+            h = glm::clamp(h, 0.f, trainSnowCapacity(villageSurfaces[i]));
             if (villageSurfaces[i].group == 0) { roof += h;++nr; }
             else if (villageSurfaces[i].group == 1) { tree += h;++nt; }
         }
@@ -492,8 +757,6 @@ namespace {
             h = glm::min(h, cap);
             if (h < cap) h = glm::min(cap, h + dt * (.0022f + .0066f * mound));
         }
-        roofSnow = glm::min(VisibleRoofDepth, roofSnow + .006f * dt);
-        treeSnow = glm::min(1.f, treeSnow + .035f * dt);
         snowMeshDirty = true;
     }
     // Slow melt: most apparent when snowfall is disabled, with faster melt near windows.
@@ -526,18 +789,58 @@ namespace {
         if (titleTimer < .25f) return;
         titleTimer = 0.f;
         if (auto* w = glfwGetCurrentContext()) {
-            std::string title = "SnowDome | SNOW V49 | N: ";
+            std::string title = "SnowDome | SNOW V57 | N: ";
             title += state.snowEnabled ? "ON" : "OFF";
             title += enabled ? " | G: ON" : " | G: OFF";
             title += " | Roof: " + std::to_string(int(100 * roofSnow / VisibleRoofDepth)) + "%";
-            title += " | Tree: " + std::to_string(int(100 * treeSnow)) + "% | Falling: " + std::to_string(shed.size());
+            float centerSnow = 0.f;
+            for (std::size_t i = 6;i < 13 && i < surfaceSnow.size();++i) centerSnow += surfaceSnow[i] / 7.f;
+            title += " | Center tree: " + std::to_string(int(100 * centerSnow)) + "% | Falling: " + std::to_string(shed.size());
             title += " | F6: Preview";
+            title += rightWasDown ? " | SHAKE: " + std::to_string(int(shakeStrength * 100.f)) + "%" : " | SHAKE: OFF";
             if (!state.firstPerson) title += " | Jump Y: " + std::to_string(state.snowmanPosition.y);
             glfwSetWindowTitle(w, title.c_str());
         }
     }
     int gridIndex(float x) { return glm::clamp(int(std::floor((x + FloorHalf) / Cell + .5f)), 0, Grid - 1); }
-    float groundHeight(float x, float z) { return heights[gridIndex(z)][gridIndex(x)]; }
+    float groundHeight(float x, float z) {
+        const float fx = glm::clamp((x + FloorHalf) / Cell, 0.f, float(Grid - 1)), fz = glm::clamp((z + FloorHalf) / Cell, 0.f, float(Grid - 1));
+        const int ix = int(fx), iz = int(fz), jx = glm::min(ix + 1, Grid - 1), jz = glm::min(iz + 1, Grid - 1);
+        return glm::mix(glm::mix(heights[iz][ix], heights[iz][jx], fx - ix), glm::mix(heights[jz][ix], heights[jz][jx], fx - ix), fz - iz);
+    }
+    bool snowFirstPerson = false;
+    float groundBaseY(float x, float z) {
+        const glm::vec2 local(x / VillageScale, z / VillageScale);
+        float pavement = 1.f - glm::smoothstep(6.06f, 6.26f, glm::length(local));
+        for (int i = 0;i < 6;++i) {
+            const float a = 6.2831853f * i / 6.f;glm::vec2 f(std::sin(a), std::cos(a));
+            const float along = glm::dot(local, f), across = std::abs(glm::dot(local, glm::vec2(f.y, -f.x)));
+            pavement = glm::max(pavement, glm::smoothstep(5.95f, 6.12f, along) * (1.f - glm::smoothstep(8.24f, 8.43f, along)) * (1.f - glm::smoothstep(.49f, .65f, across)));
+        }
+        const float v = snowFirstPerson ? 1.f : VillageScale;
+        return (FloorY + pavement * (.045f + .054f * v)) * (snowFirstPerson ? VillageScale : 1.f);
+    }
+    float groundContactY(float x, float z) { return groundBaseY(x, z) + groundHeight(x, z) + .008f; }
+    // Lift visible deposits even when N is off; do not erase snow without emitting it.
+    void liftGroundSnow(float dt) {
+        if (!rightWasDown || shakeStrength < .10f) { liftBudget = 0.f;return; }
+        liftBudget = glm::min(40.f, liftBudget + dt * 170.f * shakeStrength);
+        int attempts = 0;
+        std::size_t groundCount = 0;for (const auto& q : shed)if (!q.fromStructure)++groundCount;
+        while (liftBudget >= 1.f && groundCount < GroundShedMax && shed.size() < ShedMax && attempts++ < 240) {
+            const int x = int(randomFloat(0.f, float(Grid - 1))), z = int(randomFloat(0.f, float(Grid - 1)));
+            const float wx = x * Cell - FloorHalf, wz = z * Cell - FloorHalf;
+            float& h = heights[z][x];
+            if (h < .009f || wx * wx + wz * wz>4.55f * 4.55f || groundBlocked(wx, wz))continue;
+            bool covered = false;
+            for (const auto& o : villageSurfaces) { float y = surfaceY(o, wx, wz);if (y > 0.f) { covered = true;break; } }
+            if (covered)continue;
+            const float a = randomFloat(0.f, 6.2831853f);
+            glm::vec3 p(wx, groundContactY(wx, wz) + .017f, wz);
+            shed.push_back({ p,glm::vec3(std::cos(a) * randomFloat(.2f,.8f),randomFloat(.85f,1.8f),std::sin(a) * randomFloat(.2f,.8f)) + shakeWind * .35f,randomFloat(.6f,1.2f) });
+            ++groundCount;h = glm::max(0.f, h - .012f);liftBudget -= 1.f;snowMeshDirty = true;
+        }
+    }
     void deposit(float x, float z, float amount = 1.f) {
         if (groundBlocked(x, z)) return;
         int ix = gridIndex(x), iz = gridIndex(z);
@@ -564,14 +867,22 @@ namespace {
         // Fine detached flakes are emitted by updateVillageSnow at the actual objects.
         for (std::size_t i = 0;i < shed.size();) {
             auto& q = shed[i];
-            q.v.y += (-.65f - q.v.y) * (1.f - std::exp(-2.f * dt));
-            q.v.x *= std::exp(-.8f * dt); q.v.z *= std::exp(-.8f * dt);
+            q.age += dt;
+            const float terminal = q.fromStructure ? -.48f : -.28f;
+            q.v.y += (terminal - q.v.y) * (1.f - std::exp(-1.35f * dt));
+            if (rightWasDown) q.v.y += dt * .35f * shakeStrength;
+            const float drag = q.fromStructure ? .65f : .8f;
+            q.v.x *= std::exp(-drag * dt); q.v.z *= std::exp(-drag * dt);
+            if (q.fromStructure) {
+                q.v += dt * ambientWind(q.age) * .24f;
+                if (rightWasDown) q.v += dt * shakeWind * .24f;
+            }
             const glm::vec3 before = q.p;
             q.p += q.v * dt;
-            if (objectLanding(before, q.p, accumulation)) { q = shed.back();shed.pop_back();continue; }
+            if (q.age > .38f && objectLanding(before, q.p, accumulation, nullptr, true)) { q = shed.back();shed.pop_back();continue; }
             float radius = glm::length(q.p); if (radius > SnowRadius - .03f) { glm::vec3 n = q.p / radius;q.p = n * (SnowRadius - .03f);q.v -= 1.5f * glm::max(0.f, glm::dot(q.v, n)) * n; }
-            if (q.p.y <= glm::max(GroundY, FloorY + groundHeight(q.p.x, q.p.z) + .02f)) {
-                if (accumulation) deposit(q.p.x, q.p.z, .8f);
+            if (q.p.y <= groundContactY(q.p.x, q.p.z)) {
+                if (accumulation) deposit(q.p.x, q.p.z, .12f);
                 q = shed.back();shed.pop_back();
             }
             else ++i;
@@ -582,7 +893,7 @@ namespace {
     GLuint surfaceProgram = 0, surfaceVAO[3] = {}, surfaceVBO[3] = {}, surfaceTex[3] = {}, trailVBO = 0;
     GLsizei surfaceCount[3] = {};
 
-    constexpr int GroundGrid = 200;
+    constexpr int GroundGrid = 100; // Reduce per-frame ground mesh cost by about 75%.
     std::vector<Vertex> groundVertices;
 
     constexpr float MaxSnowDepth = .30f;
@@ -595,7 +906,7 @@ namespace {
 
     // Filter only the legacy opaque locomotive puffs in the shared program.
     // No on-disk shared file is modified. The separate steam renderer remains intact.
-    void suppressLegacyTrainPuffs(GLuint program) {
+    void suppressLegacyTrainPuffs(GLuint program, bool enableRoundedRoofs) {
         static GLuint attempted = 0;
         if (!program || attempted == program) return;
         attempted = program;
@@ -640,6 +951,17 @@ namespace {
     bool exteriorPuff = puffScale.x>=.0417 && puffScale.x<=.0963 && puffCenter.y>=.4137 && puffCenter.y<=.6843 && abs(length(puffCenter.xz)-3.99)<.024;
     if(puffColor && roundScale && (interiorPuff || exteriorPuff)) discard;
 )GLSL");
+        if (enableRoundedRoofs) {
+            const auto afterPuff = modified.find("if(puffColor && roundScale && (interiorPuff || exteriorPuff)) discard;", brace);
+            modified.insert(afterPuff + std::string("if(puffColor && roundScale && (interiorPuff || exteriorPuff)) discard;").size(), R"GLSL(
+    // Replace only the two legacy rectangular snow slabs, never the actual roofs.
+    bool stationSnow = distance(uColor,vec3(.88,.93,.97)) < .001 &&
+        (distance(puffScale,vec3(2.25,.05,1.02)) < .002 || distance(puffScale,vec3(.675,.015,.306)) < .001);
+    bool carriageSnow = distance(uColor,vec3(.81,.88,.88)) < .001 &&
+        (distance(puffScale,vec3(1.40,.025,.96)) < .002 || distance(puffScale,vec3(.420,.0075,.288)) < .001);
+    if(stationSnow || carriageSnow) discard;
+)GLSL");
+        }
         // Make the original lamp glass and window meshes emissive, without
         // replacing their frames or changing any shared source files.
         std::size_t outputPos = modified.find("FragColor=", brace);
@@ -697,6 +1019,7 @@ namespace {
         if (!ok) { glDetachShader(program, replacement);glAttachShader(program, backup);glLinkProgram(program); }
         GLint linked = 0;glGetProgramiv(program, GL_LINK_STATUS, &linked);
         if (linked) { glUseProgram(program);for (auto& u : saved) { GLint loc = glGetUniformLocation(program, u.name);if (loc < 0)continue;if (u.size == 16)glUniformMatrix4fv(loc, 1, GL_FALSE, u.value);else if (u.size == 3)glUniform3fv(loc, 1, u.value);else glUniform1f(loc, u.value[0]); }glUseProgram(static_cast<GLuint>(previous)); }
+        roundedRoofSlabs = ok && linked && enableRoundedRoofs;
         glDeleteShader(replacement);glDeleteShader(backup);
         std::cerr << (ok ? "[Wonwoo] Legacy train spheres filtered. Steam retained.\n" : "[Wonwoo] Legacy sphere filter failed; original shader restored.\n");
     }
@@ -1014,7 +1337,7 @@ void main(){
 layout(location=0) in vec3 p; layout(location=2) in vec2 data;
 uniform int vLightCount; uniform vec4 vLightPos[128],vLightDir[128],vLightColor[128];
 uniform mat4 view,projection; uniform int lamp;uniform float night;out float angle; out float opacity;out float warmth;
-void main(){vec4 q=view*vec4(p,1);gl_Position=projection*q;gl_PointSize=clamp(data.x*55.2/max(1.2,-q.z),2.5,13.2);angle=data.y;opacity=.84;
+void main(){vec4 q=view*vec4(p,1);gl_Position=projection*q;bool detached=data.x<0.0;gl_PointSize=clamp(abs(data.x)*55.2/max(1.2,-q.z),detached?4.5:2.5,detached?17.0:13.2);angle=data.y;opacity=detached?.98:.84;
  warmth=0.0;}
 
 )GLSL";
@@ -1074,14 +1397,14 @@ void main(){
             heights[z * side + x] = Harim::snowIndentation(point, snowDepth) - accumulated - baseLift;
             trailGrid[z * side + x] = Harim::snowTrailAmount(point);
         }
-        auto sampleGrid=[&](const std::vector<float>& values,glm::vec2 uv){
-            const float fx=glm::clamp(uv.x*GroundGrid,0.f,float(GroundGrid));
-            const float fz=glm::clamp(uv.y*GroundGrid,0.f,float(GroundGrid));
-            const int x0=static_cast<int>(fx),z0=static_cast<int>(fz);
-            const int x1=glm::min(x0+1,GroundGrid),z1=glm::min(z0+1,GroundGrid);
-            return glm::mix(glm::mix(values[z0*side+x0],values[z0*side+x1],fx-x0),
-                            glm::mix(values[z1*side+x0],values[z1*side+x1],fx-x0),fz-z0);
-        };
+        auto sampleGrid = [&](const std::vector<float>& values, glm::vec2 uv) {
+            const float fx = glm::clamp(uv.x * GroundGrid, 0.f, float(GroundGrid));
+            const float fz = glm::clamp(uv.y * GroundGrid, 0.f, float(GroundGrid));
+            const int x0 = static_cast<int>(fx), z0 = static_cast<int>(fz);
+            const int x1 = glm::min(x0 + 1, GroundGrid), z1 = glm::min(z0 + 1, GroundGrid);
+            return glm::mix(glm::mix(values[z0 * side + x0], values[z0 * side + x1], fx - x0),
+                glm::mix(values[z1 * side + x0], values[z1 * side + x1], fx - x0), fz - z0);
+            };
         std::vector<float> trailVertices(groundVertices.size()), layerVertices(groundVertices.size());
         for (auto& vertex : groundVertices) {
             const int x = glm::clamp(int(vertex.uv.x * GroundGrid + .5f), 0, GroundGrid);
@@ -1090,14 +1413,14 @@ void main(){
             const int zl = glm::max(0, z - 1), zr = glm::min(GroundGrid, z + 1);
             const float dx = (heights[z * side + xr] - heights[z * side + xl]) / ((xr - xl) * cell);
             const float dz = (heights[zr * side + x] - heights[zl * side + x]) / ((zr - zl) * cell);
-            vertex.position.y = -sampleGrid(heights,vertex.uv);
+            vertex.position.y = -sampleGrid(heights, vertex.uv);
             vertex.normal = glm::normalize(glm::vec3(dx, 1.0f, dz));
         }
         for (size_t i = 0; i < groundVertices.size(); ++i) {
             const int x = glm::clamp(int(groundVertices[i].uv.x * GroundGrid + .5f), 0, GroundGrid);
             const int z = glm::clamp(int(groundVertices[i].uv.y * GroundGrid + .5f), 0, GroundGrid);
-            trailVertices[i] = sampleGrid(trailGrid,groundVertices[i].uv);
-            layerVertices[i] = sampleGrid(layerGrid,groundVertices[i].uv);
+            trailVertices[i] = sampleGrid(trailGrid, groundVertices[i].uv);
+            layerVertices[i] = sampleGrid(layerGrid, groundVertices[i].uv);
         }
         GLint oldBuffer = 0; glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &oldBuffer);
         glBindBuffer(GL_ARRAY_BUFFER, surfaceVBO[2]);
@@ -1170,11 +1493,37 @@ void main(){
         const float worldScale = state.firstPerson ? 1.f / VillageScale : 1.f;
         auto emit = [&](glm::vec3 p, glm::vec3 c) {add(solid, snowToViewWorld(p, state.firstPerson), c, 1.f);};
         for (std::size_t i = 0;i < villageSurfaces.size();++i) {
-            const auto& o = villageSurfaces[i];float h = surfaceSnow[i];if (h < .012f)continue;
+            const auto& o = villageSurfaces[i];float h = surfaceSnow[i];if (!o.active || (h < .012f && !hasPermanentRoofSnow(o)))continue;
             const glm::vec3 white = glm::mix(glm::vec3(.99f, 1.f, 1.f), glm::vec3(.46f, .55f, .70f), nightBlend);
             auto world = [&](glm::vec3 p) {float c = std::cos(o.yaw), q = std::sin(o.yaw);return o.center + glm::vec3(c * p.x + q * p.z, p.y, -q * p.x + c * p.z);};
-            if (o.group == 0 || o.group == 3) {
-                const float width = o.scale.x * .5f * glm::clamp(std::sqrt(h), 0.f, 1.f);
+            if (o.roundedRoof) {
+                // Smooth closed cap: polar rings avoid square corners and vertical snow walls.
+                constexpr int S = 48, R = 12;
+                struct CapVertex { glm::vec3 p, color; };
+                CapVertex points[S + 1][R + 1];
+                const float base = roundedRoofBase(o) - o.center.y;
+                for (int j = 0;j <= S;++j)for (int k = 0;k <= R;++k) {
+                    const float a = 6.2831853f * float(j % S) / S, r = float(k) / R;
+                    const auto p = roundedRoofXZ(o, i, h, a, r);
+                    const float lift = roundedRoofLift(o, i, h, a, r);
+                    // The last ring sinks a hair into the solid roof to avoid a floating edge.
+                    const float y = base + lift + (k == R ? -.0015f : .0010f);
+                    const float edge = glm::smoothstep(.68f, 1.f, r);
+                    const float shade = 1.f - edge * (.085f + .055f * (.5f + .5f * std::sin(a - .6f)))
+                        + .012f * r * std::sin(a * 5.f + r * 4.f);
+                    points[j][k] = { world({ p.x,y,p.y }),white * shade };
+                }
+                auto vertex = [&](int j, int k) {const auto& p = points[j][k];emit(p.p, p.color);};
+                for (int j = 0;j < S;++j) {
+                    vertex(j, 0);vertex(j + 1, 1);vertex(j, 1);
+                    for (int k = 1;k < R;++k) {
+                        vertex(j, k);vertex(j + 1, k);vertex(j + 1, k + 1);
+                        vertex(j, k);vertex(j + 1, k + 1);vertex(j, k + 1);
+                    }
+                }
+            }
+            else if (o.group == 0 || o.group == 3) {
+                const float width = o.scale.x * .5f * glm::clamp(h, 0.f, 1.f);
                 const float length = o.scale.z * .495f;
                 const float thick = glm::min(.045f, o.scale.y * .13f) * h;
                 constexpr int N = 8;
@@ -1206,30 +1555,43 @@ void main(){
                     const float threshold = .035f + .25f * (.5f + .5f * std::sin(a * 4.f + float(i) * 1.73f))
                         + .11f * (.5f + .5f * std::cos(a * 7.f - float(i)));
                     const float local = glm::smoothstep(threshold, threshold + .38f, h);
-                    const float coverage = o.group == 1 ? local : glm::smoothstep(.02f, .65f, h);
+                    const float coverage = o.group == 1 ? local * h : glm::smoothstep(.02f, .65f, h);
                     const float inner = outer * (1.f - (o.group == 1 ? .72f : 1.f) * coverage);
                     const float r = glm::mix(inner, outer, u);
-                    const float base = o.scale.y * (.5f - r);
+                    float rx = std::cos(a) * r, rz = std::sin(a) * r, base = o.scale.y * (.5f - r);
+                    if (o.foliage) {
+                        const float ring = glm::clamp((1.f - r) * FoliageRings, 0.f, float(FoliageRings));
+                        const int k0 = int(ring), k1 = glm::min(k0 + 1, FoliageRings);
+                        const auto p = glm::mix(foliageVertex(j, k0), foliageVertex(j, k1), ring - k0);
+                        rx = p.x;rz = p.z;base = o.scale.y * p.y;
+                        // The top envelope also handles small overhangs between adjacent rings.
+                        const float top = foliageTop(glm::vec2(rx, rz));
+                        if (top > -99.f)base = glm::max(base, o.scale.y * top);
+                    }
                     const bool centerTree = o.group == 1 && i >= 6 && i < 13;
                     const float thick = glm::min(o.scale.x * (centerTree ? .32f : .22f), centerTree ? .095f : .052f) * h;
                     const float mound = .22f + .78f * std::sin(3.1415926f * u);
                     const float lift = bottom ? -.002f * coverage : coverage * (.0025f + thick * mound * (.9f + .1f * std::cos(a * 7.f + u * 4.f)));
-                    return world({ std::cos(a) * o.scale.x * r,base + lift,std::sin(a) * o.scale.z * r });
+                    return world({ o.scale.x * rx,base + lift,o.scale.z * rz });
                     };
+                std::vector<glm::vec3> capPoints((segments + 1) * (rings + 1));
+                for (int j = 0;j <= segments;++j) for (int k = 0;k <= rings;++k)
+                    capPoints[j * (rings + 1) + k] = point(j, k, false);
+                auto cached = [&](int j, int k) {return capPoints[j * (rings + 1) + k];};
                 for (int j = 0;j < segments;++j) {
                     const glm::vec3 col = white * (.94f + .06f * std::sin(j * .131f + 1.f));
                     for (int k = 0;k < rings;++k) {
-                        auto a = point(j, k, false), b = point(j + 1, k, false), c = point(j + 1, k + 1, false), d = point(j, k + 1, false);
+                        auto a = cached(j, k), b = cached(j + 1, k), c = cached(j + 1, k + 1), d = cached(j, k + 1);
                         for (auto p : { a,b,c,a,c,d })emit(p, col);
                     }
                     for (int k : {0, rings}) {
-                        auto a = point(j, k, false), b = point(j + 1, k, false), c = point(j + 1, k, true), d = point(j, k, true);
+                        auto a = cached(j, k), b = cached(j + 1, k), c = point(j + 1, k, true), d = point(j, k, true);
                         for (auto p : { a,b,c,a,c,d })emit(p, col * .94f);
                     }
                 }
             }
             else {
-                const float x = o.scale.x * .49f * std::sqrt(h), z = o.scale.z * .49f * std::sqrt(h);
+                const float x = o.scale.x * .49f * h, z = o.scale.z * .49f * h;
                 const float base = o.scale.y * .5f + .0008f;
                 const float thick = glm::min(.025f, glm::min(o.scale.x, o.scale.z) * .18f) * h;
                 constexpr int N = 8;
@@ -2208,10 +2570,13 @@ void main(){
         particles.resize(SnowCount);
         snowVertices.resize(SnowCount);
         shed.clear();shedBudget = 0.f;
+        surfaceShakeRecovery = 0.f;
+        std::fill(shakeSurfaceLoss.begin(), shakeSurfaceLoss.end(), 0.f);
+        std::fill(shakeSurfaceCredit.begin(), shakeSurfaceCredit.end(), 0.f);
         snowWakeBudget = snowTurbulence = snowSwirl = snowUpdraft = 0.0f;
         for (auto& p : particles) {
             p = initialParticle();
-            p.position.y = glm::max(GroundY, FloorY + groundHeight(p.position.x, p.position.z) + .02f);
+            p.position.y = groundContactY(p.position.x, p.position.z);
             p.settled = true;
         }
     }
@@ -2222,7 +2587,7 @@ namespace Wonwoo {
 
     void initialize(SceneState& state) {
         updateWindowTitle(state, accumulation, 1.f);
-        std::cout << "[Wonwoo Snow V49] 2000 flakes / accumulation ON / F6 preview\n";
+        std::cout << "[Wonwoo Snow V51] 2000 flakes / accumulation ON / F6 preview\n";
         initializeSurfaces();
         initializeFlakes();
         initializeGlass();
@@ -2266,12 +2631,16 @@ namespace Wonwoo {
     void update(SceneState& state, float deltaTime) {
         if (deltaTime <= 0.0f || !std::isfinite(deltaTime)) return;
         const float dt = glm::min(deltaTime, 0.1f);
+        snowFirstPerson = state.firstPerson;
         updateExteriorJump(state, dt);
         nightBlend = glm::clamp(nightBlend + (state.night ? 1.f : -1.f) * deltaTime * .25f, 0.f, 1.f);
         updateShakeInput(deltaTime, dt, !state.firstPerson);
         updateVillageSnow(state, dt);
+        liftGroundSnow(dt);
         updateShed(dt);
         updateFrost(state, dt);
+        if (state.snowEnabled && accumulation && snowfallAge > SnowStartDelay && !rightWasDown)
+            growVisibleSnow(dt * glm::smoothstep(SnowStartDelay, 7.f, snowfallAge));
         meltSnow(state, dt);
         updateWindowTitle(state, accumulation, dt);
         snowWasEnabled = state.snowEnabled;
@@ -2281,19 +2650,15 @@ namespace Wonwoo {
         snowSwirl += (desiredSwirl * shakeStrength - snowSwirl) * (1.0f - std::exp(-.46f * dt));
         if (state.snowEnabled) snowWakeBudget = glm::min(snowWakeBudget + dt * 260.0f, float(SnowCount));
         else snowWakeBudget = 0.0f;
-        if (snowTurbulence > .35f) {
-            const float erode = (snowTurbulence - .35f) * 1.54f;
-            for (auto& row : heights) for (auto& h : row) h = glm::max(0.0f, h - dt * .16f * erode);
-
-        }
+        // Ground erosion is coupled to emitted flakes in liftGroundSnow().
         snowDepth = 0.0f;
         for (const auto& row : heights) for (float h : row) snowDepth = glm::max(snowDepth, h);
         const float t = state.timeSeconds;
         for (auto& p : particles) {
-            const float floorY = glm::max(GroundY, FloorY + groundHeight(p.position.x, p.position.z) + .02f);
+            const float floorY = groundContactY(p.position.x, p.position.z);
             if (p.settled) {
                 if (!p.onObject)p.position.y = floorY;
-                if (snowTurbulence > p.liftThreshold && randomFloat(0.0f, 1.0f) < glm::min(1.0f, dt * (2.2f + 7.5f * snowTurbulence))) {
+                if (state.snowEnabled && !p.onObject && snowTurbulence > p.liftThreshold && randomFloat(0.0f, 1.0f) < glm::min(1.0f, dt * (2.2f + 7.5f * snowTurbulence))) {
                     const float r = glm::length(glm::vec2(p.position.x, p.position.z));
                     const glm::vec2 radial = r > .05f ? glm::vec2(p.position.x, p.position.z) / r : glm::vec2(std::cos(p.phase), std::sin(p.phase));
                     const glm::vec2 tangent(-radial.y, radial.x);
@@ -2320,7 +2685,12 @@ namespace Wonwoo {
             p.drift += (target - p.drift) * (1.0f - std::exp(-p.drag * dt));
             const glm::vec3 before = p.position;
             p.position += (p.drift + glm::vec3(0, -p.fallSpeed, 0)) * dt;
-            if (objectLanding(before, p.position, accumulation)) { if (state.snowEnabled)respawn(p);else { p.position = before; p.drift = glm::vec3(0.f);p.settled = true;p.onObject = true; }continue; }
+            glm::vec3 contact;
+            if (objectLanding(before, p.position, accumulation, &contact, !state.snowEnabled)) {
+                if (state.snowEnabled)respawn(p);
+                else { p.position = contact;p.drift = glm::vec3(0.f);p.settled = true;p.onObject = true; }
+                continue;
+            }
             const float distance = glm::length(p.position), bound = SnowRadius - .02f;
             if (distance > bound) {
                 const glm::vec3 normal = p.position / distance;
@@ -2328,7 +2698,7 @@ namespace Wonwoo {
                 const float outward = glm::dot(p.drift, normal);
                 if (outward > 0.0f) p.drift -= 1.35f * outward * normal;
             }
-            const float landedY = glm::max(GroundY, FloorY + groundHeight(p.position.x, p.position.z) + .02f);
+            const float landedY = groundContactY(p.position.x, p.position.z);
             if (p.position.y <= landedY) {
                 if (snowUpdraft >= .42f) { p.position.y = landedY + .02f;p.drift.y = std::abs(p.drift.y) * .45f + 1.2f * snowUpdraft;continue; }
                 if (accumulation) deposit(p.position.x, p.position.z);
@@ -2356,7 +2726,11 @@ namespace Wonwoo {
         if (key == GLFW_KEY_F6 && action == GLFW_PRESS) {
             refreshVillageSurfaces(state.timeSeconds, state.firstPerson);
             previewSnow();
-            for (auto& h : surfaceSnow)h = 1.f;
+            surfaceShakeRecovery = 0.f;
+            for (std::size_t i = 0; i < surfaceSnow.size(); ++i)
+                surfaceSnow[i] = trainSnowCapacity(villageSurfaces[i]);
+            std::fill(shakeSurfaceLoss.begin(), shakeSurfaceLoss.end(), 0.f);
+            std::fill(shakeSurfaceCredit.begin(), shakeSurfaceCredit.end(), 0.f);
             for (auto& h : pendingSurfaceSnow)h = 0.f;
             titleTimer = 1.f;
         }
@@ -2370,7 +2744,6 @@ namespace Wonwoo {
     }
 
     static void renderContents(const RenderContext& context, const SceneState& state) {
-        renderSurfaces(context, state);
         if (!snowVAO) return;
         if (!context.program && !flakeProgram) return;
 
@@ -2379,13 +2752,13 @@ namespace Wonwoo {
         const std::size_t activeFlakes = particles.size();
         //      .
         for (std::size_t i = 0; i < activeFlakes; ++i) {
-            if (particles[i].onObject)continue;
+            if (particles[i].settled || particles[i].onObject)continue;
             snowVertices.push_back(Vertex{ snowToViewWorld(particles[i].position,state.firstPerson),
                                     glm::vec3(0.0f, 1.0f, 0.0f),
                                     glm::vec2(particles[i].size * 1.6f * (state.firstPerson ? 1.f / VillageScale : 1.f), particles[i].phase + state.timeSeconds * (.4f + glm::length(particles[i].drift))) });
         }
 
-        for (std::size_t i = 0;i < shed.size();++i) snowVertices.push_back(Vertex{ snowToViewWorld(shed[i].p,state.firstPerson),glm::vec3(0,1,0),glm::vec2(shed[i].size * (state.firstPerson ? 1.f / VillageScale : 1.f),float(i) * 2.399963f + state.timeSeconds * .5f) });
+        for (std::size_t i = 0;i < shed.size();++i) snowVertices.push_back(Vertex{ snowToViewWorld(shed[i].p,state.firstPerson),glm::vec3(0,1,0),glm::vec2((shed[i].fromStructure ? -shed[i].size : shed[i].size) * (state.firstPerson ? 1.f / VillageScale : 1.f),float(i) * 2.399963f + state.timeSeconds * .5f) });
 
         //    ,    .
         GLint oldProgram = 0, oldVAO = 0, oldVBO = 0;
@@ -2453,7 +2826,7 @@ namespace Wonwoo {
             screenRight = glm::normalize(glm::vec3(v[0][0], v[1][0], v[2][0]));
             screenUp = glm::normalize(glm::vec3(v[0][1], v[1][1], v[2][1]));
         }
-        suppressLegacyTrainPuffs(context.program);
+        suppressLegacyTrainPuffs(context.program, decorProgram != 0 && !villageSurfaces.empty());
         if (context.program) {
             GLint previous = 0;glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
             glUseProgram(context.program);
@@ -2462,9 +2835,10 @@ namespace Wonwoo {
             glUseProgram(static_cast<GLuint>(previous));
         }
         renderTransition(state);
-        renderContents(context, state);
+        renderSurfaces(context, state);
         renderDecor(context, state);
         renderVillageSign(context, state);
+        renderContents(context, state);
         renderGlass(context, state);
     }
 
